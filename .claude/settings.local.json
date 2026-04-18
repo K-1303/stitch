@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3)",
+      "Bash(unzip -p product.docx word/document.xml)",
+      "Bash(sed 's/<[^>]*>//g')",
+      "Bash(go mod *)",
+      "Bash(go get *)",
+      "Bash(go build *)"
+    ]
+  }
+}
