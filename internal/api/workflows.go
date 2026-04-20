@@ -1,4 +1,13 @@
 package api
 
-// POST /v1/workflows   — create workflow
-// GET  /v1/workflows/:id — get status + output
+import (
+	"net/http"
+)
+
+func CreateWorkflow(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, "not implemented", http.StatusNotImplemented)
+}
+
+func GetWorkflow(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, "not implemented", http.StatusNotImplemented)
+}

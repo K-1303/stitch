@@ -64,7 +64,7 @@ CREATE TABLE events (
 
 ```
 ┌─────────────────────────────────┐
-│  REST API (Gin)                 │
+│  REST API (net/http)            │
 │  /workflows  /tasks  /workers   │
 └────────────┬────────────────────┘
              │
@@ -76,7 +76,7 @@ CREATE TABLE events (
 └────────────┬────────────────────┘
              │
 ┌────────────▼────────────────────┐
-│  SQLite (mattn/go-sqlite3)      │
+│  SQLite (modernc.org/sqlite)    │
 │  WAL mode, single writer        │
 └─────────────────────────────────┘
 ```
@@ -187,7 +187,7 @@ Target: engine under 1500 lines of Go. SDK under 300 lines of Python.
 ## Timeline (4 weeks)
 
 ### Week 1 — Engine core
-- [ ] Repo init, Go module, Gin wired up
+- [ ] Repo init, Go module, net/http wired up
 - [ ] SQLite schema + migration on startup
 - [ ] `POST /workflows`, `GET /workflows/:id`
 - [ ] Scheduler loop: picks pending tasks, marks running
@@ -229,8 +229,8 @@ Target: engine under 1500 lines of Go. SDK under 300 lines of Python.
 | Decision | Choice | Reason |
 |----------|--------|--------|
 | ORM | None — raw SQL | Fewer abstractions, easier to reason about state transitions |
-| HTTP framework | Gin | Minimal, fast, no magic |
-| SQLite driver | `mattn/go-sqlite3` | Battle-tested, WAL support |
+| HTTP framework | `net/http` | Standard library, no dependencies |                                                                  
+| SQLite driver | `modernc.org/sqlite` | Pure Go, no CGO, WAL support | 
 | Worker model | Pull (long-poll) | No message broker needed; workers are stateless |
 | Task isolation | Process boundary | Engine doesn't import task code; SDK handles dispatch |
 | Workflow definition | Code (Python) | No YAML/DSL; workflows are just functions |
