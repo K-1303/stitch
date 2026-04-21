@@ -10,19 +10,26 @@ Driver: `modernc.org/sqlite` (pure Go, no CGO required).
 
 **`internal/db/workflows.go`**  
 `Workflow` struct with fields: `ID`, `Name`, `Status`, `Input`, `Output`, `Error`, `CreatedAt`, `UpdatedAt`.  
-Status values: `pending | running | completed | failed`
+Status values: `pending | running | completed | failed`  
+- `CreateWorkflow(db, wf)` — INSERT, sets `CreatedAt`/`UpdatedAt` to `time.Now().Unix()`
+- `GetWorkflowByID(db, id)` — SELECT by primary key, returns `nil` on not found, handles NULL columns via `sql.NullString`
 
 **`internal/db/tasks.go`**  
 `Task` struct with fields: `ID`, `WorkflowID`, `Name`, `Status`, `Attempt`, `MaxAttempts`, `Input`, `Output`, `Error`, `ScheduledAt`, `CreatedAt`, `UpdatedAt`.  
-Status values: `pending | running | completed | failed`
+Status values: `pending | running | completed | failed`  
+- `CreateTask(db, task)` — INSERT, sets `CreatedAt`/`UpdatedAt` to `time.Now().Unix()`
 
 **`internal/api/workflows.go`**  
-Handler stubs (return `501 Not Implemented`):
-- `CreateWorkflow` — `POST /v1/workflows`
-- `GetWorkflow` — `GET /v1/workflows/{id}`
+`Handler` struct holding `*sql.DB` — all route handlers are methods on it.  
+`newID(prefix)` — generates IDs like `wf_<8 random bytes hex>` / `task_<8 random bytes hex>`.
+
+- `CreateWorkflow` — `POST /v1/workflows`  
+  Decodes `{ name, input, tasks: [{name, input}] }`. Inserts workflow (`pending`) then inserts each task (`pending`, `max_attempts=3`). Returns `201` with workflow JSON.
+- `GetWorkflow` — `GET /v1/workflows/{id}`  
+  Fetches by path param. Returns `404` if not found, `200` + workflow JSON if found.
 
 **`internal/api/workers.go`**  
-Handler stubs (return `501 Not Implemented`):
+Handler stubs as methods on `Handler` (return `501 Not Implemented`):
 - `PollTask` — `POST /v1/workers/poll`
 - `CompleteTask` — `POST /v1/tasks/{id}/complete`
 - `FailTask` — `POST /v1/tasks/{id}/fail`
@@ -31,7 +38,7 @@ Handler stubs (return `501 Not Implemented`):
 Stub for the scheduler goroutine — polls pending tasks, advances workflow state.
 
 **`cmd/stitch/main.go`**  
-Binary entrypoint. Opens DB (runs schema migration), registers all routes on `http.ServeMux`, starts server on `:8080`.  
+Binary entrypoint. Opens DB (runs schema migration), instantiates `api.Handler{DB: database}`, registers all routes on `http.ServeMux`, starts server on `:8080`.  
 `GET /v1/health` returns `ok`.
 
 ---
@@ -62,7 +69,6 @@ Exports `Client`, `Worker`, `task`, `workflow`.
 
 | Component | Status |
 |-----------|--------|
-| Route handler logic | Not started |
 | Scheduler loop | Not started |
 | Worker poll (long-poll) | Not started |
 | Retry backoff logic | Not started |
@@ -76,12 +82,7 @@ Exports `Client`, `Worker`, `task`, `workflow`.
 From `E:\Codes\stitch`:
 
 ```bash
-# Run directly
 go run ./cmd/stitch
-
-# Or build then run
-go build -o stitch ./cmd/stitch
-./stitch
 ```
 
 Server starts on `:8080`. Verify with:
@@ -101,6 +102,22 @@ A `stitch.db` file is created in the working directory with the full schema appl
 
 ---
 
+## Example: Create and poll a workflow
+
+```bash
+# Create workflow with 1 task
+curl -s -X POST http://localhost:8080/v1/workflows \
+  -H "Content-Type: application/json" \
+  -d '{"name":"onboard_user","input":{"user_id":"u_123"},"tasks":[{"name":"fetch_user","input":{"user_id":"u_123"}}]}'
+# → {"ID":"wf_...","Name":"onboard_user","Status":"pending",...}
+
+# Poll status
+curl -s http://localhost:8080/v1/workflows/wf_<id> (e.g. wf_38d5423f45deca63)
+# → same JSON
+```
+
+---
+
 ## Next Step
 
-Implement route handler logic — `POST /v1/workflows` and `GET /v1/workflows/{id}`.
+Implement the scheduler loop (`internal/engine/scheduler.go`) — picks `pending` tasks past `scheduled_at`, marks them `running`.
