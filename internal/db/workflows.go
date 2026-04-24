@@ -31,6 +31,43 @@ func CreateWorkflow(database *sql.DB, wf *Workflow) error {
 	return nil
 }
 
+// UpdateWorkflowStatus sets the status (and updated_at) of a workflow.
+func UpdateWorkflowStatus(database *sql.DB, id, status string) error {
+	_, err := database.Exec(
+		`UPDATE workflows SET status = ?, updated_at = ? WHERE id = ?`,
+		status, time.Now().Unix(), id,
+	)
+	if err != nil {
+		return fmt.Errorf("update workflow status: %w", err)
+	}
+	return nil
+}
+
+// GetWorkflowsByStatus returns all workflows with the given status.
+func GetWorkflowsByStatus(database *sql.DB, status string) ([]*Workflow, error) {
+	rows, err := database.Query(
+		`SELECT id, name, status, input, output, error, created_at, updated_at FROM workflows WHERE status = ?`,
+		status,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get workflows by status: %w", err)
+	}
+	defer rows.Close()
+	var workflows []*Workflow
+	for rows.Next() {
+		wf := &Workflow{}
+		var input, output, wfErr sql.NullString
+		if err := rows.Scan(&wf.ID, &wf.Name, &wf.Status, &input, &output, &wfErr, &wf.CreatedAt, &wf.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan workflow: %w", err)
+		}
+		wf.Input = input.String
+		wf.Output = output.String
+		wf.Error = wfErr.String
+		workflows = append(workflows, wf)
+	}
+	return workflows, rows.Err()
+}
+
 func GetWorkflowByID(database *sql.DB, id string) (*Workflow, error) {
 	row := database.QueryRow(
 		`SELECT id, name, status, input, output, error, created_at, updated_at FROM workflows WHERE id = ?`,

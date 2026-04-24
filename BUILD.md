@@ -13,11 +13,18 @@ Driver: `modernc.org/sqlite` (pure Go, no CGO required).
 Status values: `pending | running | completed | failed`  
 - `CreateWorkflow(db, wf)` — INSERT, sets `CreatedAt`/`UpdatedAt` to `time.Now().Unix()`
 - `GetWorkflowByID(db, id)` — SELECT by primary key, returns `nil` on not found, handles NULL columns via `sql.NullString`
+- `UpdateWorkflowStatus(db, id, status)` — UPDATE `status` and `updated_at`
+- `GetWorkflowsByStatus(db, status)` — SELECT all workflows with a given status
 
 **`internal/db/tasks.go`**  
 `Task` struct with fields: `ID`, `WorkflowID`, `Name`, `Status`, `Attempt`, `MaxAttempts`, `Input`, `Output`, `Error`, `ScheduledAt`, `CreatedAt`, `UpdatedAt`.  
 Status values: `pending | running | completed | failed`  
 - `CreateTask(db, task)` — INSERT, sets `CreatedAt`/`UpdatedAt` to `time.Now().Unix()`
+- `GetPendingTasks(db, now)` — SELECT tasks where `status='pending' AND scheduled_at <= now`
+- `GetTasksByWorkflowID(db, workflowID)` — SELECT all tasks for a workflow
+- `GetTaskByID(db, id)` — SELECT single task by primary key, returns `nil` on not found
+- `MarkTaskRunning(db, id, attempt)` — UPDATE `status='running'`, sets `attempt` and `updated_at`
+- `UpdateTask(db, id, status, output, error, scheduledAt)` — general update for complete/fail transitions
 
 **`internal/api/workflows.go`**  
 `Handler` struct holding `*sql.DB` — all route handlers are methods on it.  
@@ -35,10 +42,13 @@ Handler stubs as methods on `Handler` (return `501 Not Implemented`):
 - `FailTask` — `POST /v1/tasks/{id}/fail`
 
 **`internal/engine/scheduler.go`**  
-Stub for the scheduler goroutine — polls pending tasks, advances workflow state.
+`RunScheduler(db)` — goroutine entry point, ticks every 1s.  
+Each tick:
+1. Fetches `pending` tasks with `scheduled_at <= now` → marks `running`, increments `attempt`, promotes parent workflow from `pending` → `running`
+2. Sweeps `running` workflows: marks `completed` if all tasks completed; marks `failed` if any task has `status=failed` and `attempt >= max_attempts`
 
 **`cmd/stitch/main.go`**  
-Binary entrypoint. Opens DB (runs schema migration), instantiates `api.Handler{DB: database}`, registers all routes on `http.ServeMux`, starts server on `:8080`.  
+Binary entrypoint. Opens DB (runs schema migration), instantiates `api.Handler{DB: database}`, registers all routes on `http.ServeMux`, launches `engine.RunScheduler` as a goroutine, starts server on `:8080`.  
 `GET /v1/health` returns `ok`.
 
 ---
@@ -69,7 +79,7 @@ Exports `Client`, `Worker`, `task`, `workflow`.
 
 | Component | Status |
 |-----------|--------|
-| Scheduler loop | Not started |
+| Scheduler loop | Done |
 | Worker poll (long-poll) | Not started |
 | Retry backoff logic | Not started |
 | Python SDK implementation | Not started |
@@ -120,4 +130,7 @@ curl -s http://localhost:8080/v1/workflows/wf_<id> (e.g. wf_38d5423f45deca63)
 
 ## Next Step
 
-Implement the scheduler loop (`internal/engine/scheduler.go`) — picks `pending` tasks past `scheduled_at`, marks them `running`.
+Implement the worker endpoints (`internal/api/workers.go`):
+- `PollTask` — worker claims a `running` task (long-poll, returns 204 if none available)
+- `CompleteTask` — marks task `completed`, stores output
+- `FailTask` — decrements retries; if attempts remain, requeues with exponential backoff (`scheduled_at`); otherwise marks task `failed`

@@ -167,7 +167,7 @@ stitch/
 │   │   ├── schema.go
 │   │   ├── workflows.go
 │   │   └── tasks.go
-│   ├── api/                    # Gin route handlers
+│   ├── api/                    # route handlers
 │   │   ├── workflows.go
 │   │   └── workers.go
 │   └── engine/

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stitch-eng/stitch/internal/api"
 	"github.com/stitch-eng/stitch/internal/db"
+	"github.com/stitch-eng/stitch/internal/engine"
 )
 
 func main() {
@@ -32,6 +33,8 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("ok"))
 	})
+
+	go engine.RunScheduler(database)
 
 	log.Println("stitch listening on :8080")
 	if err := http.ListenAndServe(":8080", mux); err != nil {
