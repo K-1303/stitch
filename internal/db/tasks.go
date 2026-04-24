@@ -112,6 +112,27 @@ func UpdateTask(database *sql.DB, id, status, output, taskErr string, scheduledA
 	return nil
 }
 
+// GetRunningTask returns the first task with status='running', or nil if none exists.
+func GetRunningTask(database *sql.DB) (*Task, error) {
+	row := database.QueryRow(
+		`SELECT id, workflow_id, name, status, attempt, max_attempts, input, output, error, scheduled_at, created_at, updated_at
+		 FROM tasks WHERE status = 'running' LIMIT 1`,
+	)
+	var t Task
+	var output, taskErr sql.NullString
+	err := row.Scan(&t.ID, &t.WorkflowID, &t.Name, &t.Status, &t.Attempt, &t.MaxAttempts,
+		&t.Input, &output, &taskErr, &t.ScheduledAt, &t.CreatedAt, &t.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get running task: %w", err)
+	}
+	t.Output = output.String
+	t.Error = taskErr.String
+	return &t, nil
+}
+
 func scanTasks(rows *sql.Rows) ([]*Task, error) {
 	var tasks []*Task
 	for rows.Next() {
