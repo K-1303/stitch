@@ -1,18 +1,182 @@
+"""Stitch Python SDK — thin HTTP wrapper."""
+
+from __future__ import annotations
+
+import functools
+import json
+import threading
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+
+@dataclass
+class Workflow:
+    id: str
+    name: str
+    status: str
+    input: Any = None
+    output: Any = None
+    error: str | None = None
+
+    @classmethod
+    def _from(cls, d: dict) -> Workflow:
+        return cls(
+            id=d["ID"], name=d["Name"], status=d["Status"],
+            input=d.get("Input"), output=d.get("Output"),
+            error=d.get("Error") or None,
+        )
+
+
+class WorkflowRun:
+    def __init__(self, client: Client, wf_id: str):
+        self._client = client
+        self.id = wf_id
+
+    def status(self) -> Workflow:
+        return self._client.get_workflow(self.id)
+
+    def wait(self, timeout: float = 300, poll: float = 1.0) -> Workflow:
+        deadline = time.monotonic() + timeout
+        while True:
+            wf = self.status()
+            if wf.status in ("completed", "failed"):
+                if wf.status == "failed":
+                    raise RuntimeError(f"Workflow {self.id} failed: {wf.error}")
+                return wf
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Workflow {self.id} still {wf.status} after {timeout}s")
+            time.sleep(poll)
+
+
 class Client:
-    # Talks to the Stitch REST API
-    pass
+    def __init__(self, base_url: str = "http://localhost:8080"):
+        self._http = httpx.Client(base_url=base_url.rstrip("/"), timeout=30)
+
+    def close(self):
+        self._http.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def create_workflow(self, name: str, input: Any = None, tasks: list[dict] | None = None) -> Workflow:
+        resp = self._http.post("/v1/workflows", json={"name": name, "input": input or {}, "tasks": tasks or []})
+        resp.raise_for_status()
+        return Workflow._from(resp.json())
+
+    def get_workflow(self, wf_id: str) -> Workflow:
+        resp = self._http.get(f"/v1/workflows/{wf_id}")
+        if resp.status_code == 404:
+            raise KeyError(f"Workflow not found: {wf_id}")
+        resp.raise_for_status()
+        return Workflow._from(resp.json())
+
+    def run(self, name_or_fn, input: Any = None, tasks: list[dict] | None = None) -> WorkflowRun:
+        if callable(name_or_fn) and getattr(name_or_fn, "_stitch_workflow", False):
+            name = name_or_fn._stitch_name
+            tasks = name_or_fn._collect_tasks(input)
+        else:
+            name = name_or_fn
+        wf = self.create_workflow(name, input, tasks)
+        return WorkflowRun(self, wf.id)
 
 
-class Worker:
-    # Polls /v1/workers/poll and dispatches to registered task handlers
-    pass
+# --- Recording context for workflow dry-runs ---
 
+_recording = threading.local()
+
+
+def _is_recording():
+    return getattr(_recording, "_tasks", None) is not None
+
+
+# --- Decorators ---
 
 def task(fn):
-    # Decorator — marks a function as a Stitch task
-    return fn
+    @functools.wraps(fn)
+    def wrapper(input_data=None, **kwargs):
+        inp = kwargs or (input_data if isinstance(input_data, dict) else {})
+        if isinstance(input_data, str):
+            inp = json.loads(input_data)
+        if _is_recording():
+            _recording._tasks.append({"name": fn.__name__, "input": inp})
+            return inp
+        return fn(**inp)
+
+    wrapper._stitch_task = True
+    wrapper._stitch_name = fn.__name__
+    return wrapper
 
 
 def workflow(fn):
-    # Decorator — marks a function as a Stitch workflow
-    return fn
+    @functools.wraps(fn)
+    def wrapper(input_data=None):
+        return fn(input_data or {})
+
+    def _collect_tasks(input_data=None):
+        _recording._tasks = []
+        try:
+            fn(input_data or {})
+            return list(_recording._tasks)
+        finally:
+            _recording._tasks = None
+
+    wrapper._stitch_workflow = True
+    wrapper._stitch_name = fn.__name__
+    wrapper._collect_tasks = _collect_tasks
+    return wrapper
+
+
+class Worker:
+    def __init__(self, client: Client, tasks: list):
+        self._http = client._http
+        self._handlers = {}
+        for t in tasks:
+            name = getattr(t, "_stitch_name", None) or t.__name__
+            self._handlers[name] = t
+        self._running = False
+
+    def start(self, poll_timeout: int = 30):
+        """Block and poll for tasks until stop() is called."""
+        self._running = True
+        while self._running:
+            try:
+                resp = self._http.post("/v1/workers/poll", json={"timeout_sec": poll_timeout})
+                if resp.status_code == 204:
+                    continue
+                resp.raise_for_status()
+                task_data = resp.json()
+                self._execute(task_data)
+            except Exception as e:
+                if not self._running:
+                    break
+                print(f"[worker] poll error: {e}")
+                time.sleep(1)
+
+    def stop(self):
+        self._running = False
+
+    def _execute(self, task_data: dict):
+        task_id = task_data["task_id"]
+        name = task_data["name"]
+        input_data = task_data.get("input", "{}")
+
+        handler = self._handlers.get(name)
+        if not handler:
+            self._http.post(f"/v1/tasks/{task_id}/fail", json={"error": f"no handler for task: {name}"})
+            return
+
+        try:
+            if isinstance(input_data, str):
+                input_data = json.loads(input_data) if input_data else {}
+            result = handler(input_data)
+            output = json.dumps(result) if result is not None else "{}"
+            self._http.post(f"/v1/tasks/{task_id}/complete", json={"output": json.loads(output)})
+        except Exception as e:
+            self._http.post(f"/v1/tasks/{task_id}/fail", json={"error": str(e)})
+

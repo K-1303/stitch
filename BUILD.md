@@ -73,11 +73,23 @@ Binary entrypoint. Opens DB (runs schema migration), instantiates `api.Handler{D
 ### Python SDK (`/sdk/python/stitch`)
 
 **`client.py`**  
-Four stubs:
-- `Client` — talks to the REST API
-- `Worker` — polls `/v1/workers/poll`, dispatches to task handlers
-- `@task` — decorator marking a function as a Stitch task
-- `@workflow` — decorator marking a function as a Stitch workflow
+`Workflow` dataclass — `id`, `name`, `status`, `input`, `output`, `error`. `_from(data)` maps Go PascalCase JSON keys.  
+`WorkflowRun` — handle returned by `Client.run()`:  
+- `status()` — single poll, returns `Workflow`  
+- `wait(timeout=300, poll=1.0)` — blocks until `completed` or `failed`; raises `RuntimeError`/`TimeoutError`  
+
+`Client` — wraps `httpx.Client`, supports context manager:  
+- `create_workflow(name, input, tasks)` — `POST /v1/workflows`, returns `Workflow`  
+- `get_workflow(wf_id)` — `GET /v1/workflows/:id`, raises `KeyError` on 404  
+- `run(name, input, tasks)` — creates workflow + returns `WorkflowRun`  
+
+`@task` decorator — sets `_stitch_task=True`, `_stitch_name`. During workflow dry-run, records `{name, input}` instead of executing. Outside recording, unpacks dict as `**kwargs`.
+
+`@workflow` decorator — sets `_stitch_workflow=True`, `_stitch_name`. Attaches `_collect_tasks(input)` which dry-runs the function body with recording enabled, returns list of `{name, input}` dicts. Thread-safe via `threading.local()`.
+
+`Client.run()` — now accepts a `@workflow`-decorated function directly (auto-collects tasks) or a plain name string.
+
+`Worker(client, tasks=[...])` — builds `{name → handler}` dispatch table from `@task`-decorated functions. `start(poll_timeout=30)` blocks, long-polls `/v1/workers/poll`, dispatches to handler, reports `/v1/tasks/:id/complete` or `/fail`. `stop()` sets `_running=False` for graceful exit.
 
 **`__init__.py`**  
 Exports `Client`, `Worker`, `task`, `workflow`.
@@ -100,7 +112,11 @@ Exports `Client`, `Worker`, `task`, `workflow`.
 | Worker poll (long-poll) | Done |
 | CompleteTask endpoint | Done |
 | FailTask + retry backoff | Done |
-| Python SDK implementation | Not started |
+| Python SDK — `Client` class | Done |
+| Python SDK — `@task` decorator | Done |
+| Python SDK — `@workflow` decorator | Done |
+| Python SDK — `Worker` class | Done |
+| Error propagation (retry e2e) | Done |
 | CLI | Not started |
 
 ---
@@ -171,18 +187,19 @@ curl -s -X POST http://localhost:8080/v1/tasks/<task_id>/fail \
 
 ---
 
-## Week 1 Exit Criteria — ✅ Complete
+## Week 2 Exit Criteria — ✅ Complete
 
-> Can create a workflow with 2 tasks via curl, run a manual worker that polls + completes them, see workflow marked complete.
+> Full end-to-end Python example works. 3-task workflow, one task fails twice then succeeds, result returned to caller.
 
-All engine-side Week 1 items are done. Next: Python SDK (Week 2).
+Verified with `sdk/python/test_retry.py`: `flaky_task` fails on attempts 1 and 2 (engine retries with +5s and +30s backoff), succeeds on attempt 3, workflow completes. `stable_task` completes on first try.
 
 ---
 
 ## Next Step
 
-Implement the Python SDK (`sdk/python/stitch/client.py`):
-- `Client` — `create_workflow()`, `get_workflow()`, `run().wait()`
-- `@task` — decorator that registers handler, serializes input/output as JSON
-- `@workflow` — decorator that builds task list and submits to engine
-- `Worker` — poll loop calling `/v1/workers/poll`, dispatches to handler, reports complete/fail
+Week 3 — Hardening:
+- Concurrent workers (no double-assignment)
+- Workflow timeout
+- Graceful shutdown
+- Structured logging
+- `GET /health` + readiness
