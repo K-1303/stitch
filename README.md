@@ -71,28 +71,6 @@ worker.start()  # blocks, polls for tasks, executes them
 4. **Workers execute** — poll the engine for tasks, run your Python functions, report success/failure
 5. **Engine handles failures** — retries with backoff, marks workflow `completed` or `failed`
 
-## Project Structure
-
-```
-cmd/stitch/main.go         # server entrypoint
-internal/
-  db/                       # SQLite schema + queries (raw SQL, no ORM)
-  api/                      # REST handlers (workflows, workers, tasks)
-  engine/                   # scheduler loop
-sdk/python/stitch/          # Python SDK (~200 lines)
-```
-
-## API
-
-```
-POST   /v1/workflows              Create workflow + tasks
-GET    /v1/workflows/:id          Get status
-POST   /v1/workers/poll           Claim next task (long-poll)
-POST   /v1/tasks/:id/complete     Report success
-POST   /v1/tasks/:id/fail         Report failure
-GET    /v1/health                 Health check
-```
-
 ## Tech Stack
 
 | Component | Choice |
