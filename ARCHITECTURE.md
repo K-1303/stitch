@@ -1,0 +1,184 @@
+# Stitch — Architecture
+
+Detailed internals for contributors. For a high-level overview, see [README.md](README.md).
+
+---
+
+## Data Model
+
+Three SQLite tables. Schema auto-migrated on startup.
+
+```sql
+CREATE TABLE workflows (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  status      TEXT NOT NULL,        -- pending | running | completed | failed
+  input       TEXT,                 -- JSON
+  output      TEXT,                 -- JSON
+  error       TEXT,
+  created_at  INTEGER NOT NULL,     -- unix timestamp
+  updated_at  INTEGER NOT NULL
+);
+
+CREATE TABLE tasks (
+  id           TEXT PRIMARY KEY,
+  workflow_id  TEXT NOT NULL REFERENCES workflows(id),
+  name         TEXT NOT NULL,
+  status       TEXT NOT NULL,       -- pending | running | completed | failed
+  attempt      INTEGER DEFAULT 0,
+  max_attempts INTEGER DEFAULT 3,
+  input        TEXT,                -- JSON
+  output       TEXT,                -- JSON
+  error        TEXT,
+  scheduled_at INTEGER,             -- unix timestamp, controls retry backoff
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER NOT NULL
+);
+
+CREATE TABLE events (
+  id          TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL REFERENCES workflows(id),
+  type        TEXT NOT NULL,
+  payload     TEXT,
+  created_at  INTEGER NOT NULL
+);
+```
+
+IDs are generated as `<prefix>_<16 hex chars>` (e.g. `wf_a3b8c9d1e2f34567`).
+
+---
+
+## State Machine
+
+```
+Workflow:  pending ──→ running ──→ completed
+                          │
+                          └──→ failed (any task permanently fails)
+
+Task:     pending ──→ running ──→ completed
+              ↑          │
+              └──────────┘  (retry: back to pending with scheduled_at in future)
+                         │
+                         └──→ failed (attempt >= max_attempts)
+```
+
+---
+
+## Scheduler (`internal/engine/scheduler.go`)
+
+Runs as a goroutine, ticks every 1 second. Each tick:
+
+**1. Claim pending tasks**
+```sql
+SELECT * FROM tasks WHERE status = 'pending' AND scheduled_at <= :now
+```
+For each: `UPDATE status = 'running', attempt += 1`. Promotes parent workflow `pending → running`.
+
+**2. Sweep running workflows**
+```sql
+SELECT * FROM workflows WHERE status = 'running'
+```
+For each: load all tasks → if all `completed` → mark workflow `completed`. If any task has `status = 'failed' AND attempt >= max_attempts` → mark workflow `failed`.
+
+---
+
+## API Handlers (`internal/api/`)
+
+### `POST /v1/workflows` — CreateWorkflow
+Receives `{ name, input, tasks: [{name, input}] }`. Inserts one `workflows` row (status=`pending`) + one `tasks` row per task (status=`pending`, max_attempts=3). Returns 201 + workflow JSON.
+
+### `GET /v1/workflows/{id}` — GetWorkflow
+SELECT by ID. Returns 404 if not found.
+
+### `POST /v1/workers/poll` — PollTask
+Long-polls for a `running` task. Checks DB every 100ms up to `timeout_sec` (default 30s). Returns task payload on 200, or 204 No Content on timeout.
+
+### `POST /v1/tasks/{id}/complete` — CompleteTask
+Validates task exists and is `running` (409 otherwise). Updates `status = 'completed'`, stores output. Scheduler sweep handles workflow completion.
+
+### `POST /v1/tasks/{id}/fail` — FailTask
+Validates task is `running`. Applies retry logic:
+- **Retries remain** (`attempt < max_attempts`): set `status = 'pending'`, `scheduled_at = now + backoff`
+- **Exhausted**: set `status = 'failed'`. Scheduler marks workflow `failed`.
+
+Backoff schedule:
+```
+Attempt 1 fails → +5s
+Attempt 2 fails → +30s
+Attempt 3 fails → permanent failure
+```
+
+---
+
+## Python SDK (`sdk/python/stitch/client.py`)
+
+### Workflow Dry-Run (Recording)
+
+The SDK needs to extract a task list from a Python function without executing the tasks. It does this via a **recording context** using `threading.local()`:
+
+```
+Normal mode:     @task fn called  →  executes fn(**input)
+Recording mode:  @task fn called  →  appends {name, input} to list, returns input as stub
+```
+
+`@workflow` attaches a `_collect_tasks(input)` method that:
+1. Enables recording (sets `_recording._tasks = []`)
+2. Runs the workflow function (task calls record instead of execute)
+3. Returns the recorded task list
+4. Disables recording (sets `_recording._tasks = None`)
+
+### Client
+
+Wraps `httpx.Client`. Key method:
+- `run(workflow_fn, input)` → dry-runs to collect tasks → `POST /v1/workflows` → returns `WorkflowRun`
+- `WorkflowRun.wait()` → polls `GET /v1/workflows/:id` every 1s until `completed` or `failed`
+
+### Worker
+
+Builds a `{name → handler}` dispatch table from `@task`-decorated functions.
+
+```
+Loop:
+  POST /v1/workers/poll → get {task_id, name, input}
+  Look up handler by name
+  Call handler(input)
+  POST /tasks/:id/complete {output}  OR  /tasks/:id/fail {error}
+```
+
+---
+
+## Repo Map
+
+```
+cmd/stitch/main.go                 # Opens DB, registers routes, starts scheduler goroutine, serves :8080
+
+internal/db/
+  schema.go                        # Open() — SQLite in WAL mode, foreign keys on, auto-migrate
+  workflows.go                     # CreateWorkflow, GetWorkflowByID, UpdateWorkflowStatus, GetWorkflowsByStatus
+  tasks.go                         # CreateTask, GetPendingTasks, GetRunningTask, MarkTaskRunning, UpdateTask, GetTaskByID
+
+internal/api/
+  workflows.go                     # Handler struct (holds *sql.DB), CreateWorkflow, GetWorkflow, newID()
+  workers.go                       # PollTask, CompleteTask, FailTask, backoff schedule
+
+internal/engine/
+  scheduler.go                     # RunScheduler, tick, allCompleted, anyPermanentlyFailed
+
+sdk/python/stitch/
+  __init__.py                      # Exports: Client, Worker, task, workflow
+  client.py                        # Workflow, WorkflowRun, Client, @task, @workflow, Worker (~180 lines)
+```
+
+---
+
+## Design Decisions
+
+| Decision | Choice | Why |
+|----------|--------|-----|
+| ORM | Raw SQL | Fewer abstractions, clearer state transitions |
+| HTTP framework | `net/http` (stdlib) | Zero dependencies |
+| SQLite driver | `modernc.org/sqlite` | Pure Go, no CGO, WAL support |
+| Worker model | Pull (long-poll) | No message broker needed, workers are stateless |
+| Task isolation | Process boundary | Engine never imports task code, SDK handles dispatch |
+| Workflow definition | Python functions | No YAML/DSL, workflows are just code |
+| State storage | All in SQLite | No in-memory state, restart-safe |
