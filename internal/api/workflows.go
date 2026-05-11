@@ -15,9 +15,10 @@ type Handler struct {
 }
 
 type createWorkflowRequest struct {
-	Name  string          `json:"name"`
-	Input json.RawMessage `json:"input"`
-	Tasks []struct {
+	Name       string          `json:"name"`
+	Input      json.RawMessage `json:"input"`
+	TimeoutSec int             `json:"timeout_sec"`
+	Tasks      []struct {
 		Name  string          `json:"name"`
 		Input json.RawMessage `json:"input"`
 	} `json:"tasks"`
@@ -34,11 +35,17 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	timeout := req.TimeoutSec
+	if timeout <= 0 {
+		timeout = 300 // default: 5 minutes
+	}
+
 	wf := &db.Workflow{
-		ID:     newID("wf"),
-		Name:   req.Name,
-		Status: "pending",
-		Input:  string(req.Input),
+		ID:         newID("wf"),
+		Name:       req.Name,
+		Status:     "pending",
+		Input:      string(req.Input),
+		TimeoutSec: timeout,
 	}
 	if err := db.CreateWorkflow(h.DB, wf); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)

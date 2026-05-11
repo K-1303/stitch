@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS workflows (
   input       TEXT,
   output      TEXT,
   error       TEXT,
+  timeout_sec INTEGER NOT NULL DEFAULT 300,
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL
 );
@@ -44,7 +45,7 @@ CREATE TABLE IF NOT EXISTS events (
 `
 
 func Open(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path+"?_journal_mode=WAL&_foreign_keys=on")
+	db, err := sql.Open("sqlite", path+"?_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000")
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
 	}
@@ -56,6 +57,10 @@ func Open(path string) (*sql.DB, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
+
+	// SQLite only supports one writer at a time. A single connection
+	// serialises all access and eliminates SQLITE_BUSY errors.
+	db.SetMaxOpenConns(1)
 
 	return db, nil
 }

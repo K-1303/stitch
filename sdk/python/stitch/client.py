@@ -64,8 +64,11 @@ class Client:
     def __exit__(self, *_):
         self.close()
 
-    def create_workflow(self, name: str, input: Any = None, tasks: list[dict] | None = None) -> Workflow:
-        resp = self._http.post("/v1/workflows", json={"name": name, "input": input or {}, "tasks": tasks or []})
+    def create_workflow(self, name: str, input: Any = None, tasks: list[dict] | None = None, timeout_sec: int = 0) -> Workflow:
+        body = {"name": name, "input": input or {}, "tasks": tasks or []}
+        if timeout_sec > 0:
+            body["timeout_sec"] = timeout_sec
+        resp = self._http.post("/v1/workflows", json=body)
         resp.raise_for_status()
         return Workflow._from(resp.json())
 
@@ -76,13 +79,13 @@ class Client:
         resp.raise_for_status()
         return Workflow._from(resp.json())
 
-    def run(self, name_or_fn, input: Any = None, tasks: list[dict] | None = None) -> WorkflowRun:
+    def run(self, name_or_fn, input: Any = None, tasks: list[dict] | None = None, timeout_sec: int = 0) -> WorkflowRun:
         if callable(name_or_fn) and getattr(name_or_fn, "_stitch_workflow", False):
             name = name_or_fn._stitch_name
             tasks = name_or_fn._collect_tasks(input)
         else:
             name = name_or_fn
-        wf = self.create_workflow(name, input, tasks)
+        wf = self.create_workflow(name, input, tasks, timeout_sec=timeout_sec)
         return WorkflowRun(self, wf.id)
 
 

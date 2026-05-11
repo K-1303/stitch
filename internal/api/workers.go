@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"time"
 
@@ -25,8 +26,9 @@ type pollResponse struct {
 	Attempt int    `json:"attempt"`
 }
 
-// PollTask long-polls for the next available running task.
-// Returns 200 + task payload if found, 204 if no task is available within the timeout.
+// PollTask atomically claims the next eligible pending task for the calling worker.
+// Uses UPDATE...RETURNING under the hood, so concurrent workers never get the same task.
+// Returns 200 + task payload if claimed, 204 if no task is available within the timeout.
 func (h *Handler) PollTask(w http.ResponseWriter, r *http.Request) {
 	var req pollRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -39,12 +41,22 @@ func (h *Handler) PollTask(w http.ResponseWriter, r *http.Request) {
 
 	deadline := time.Now().Add(time.Duration(req.TimeoutSec) * time.Second)
 	for {
-		task, err := db.GetRunningTask(h.DB)
+		now := time.Now().Unix()
+		task, err := db.ClaimPendingTask(h.DB, now)
 		if err != nil {
+			log.Printf("poll: claim error: %v", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 		if task != nil {
+			// Promote parent workflow pending → running on first task claim.
+			wf, err := db.GetWorkflowByID(h.DB, task.WorkflowID)
+			if err == nil && wf != nil && wf.Status == "pending" {
+				_ = db.UpdateWorkflowStatus(h.DB, wf.ID, "running")
+			}
+
+			log.Printf("task %s (%s) claimed (attempt %d)", task.ID, task.Name, task.Attempt)
+
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(pollResponse{
 				TaskID:  task.ID,
@@ -96,6 +108,8 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	log.Printf("task %s (%s) completed", task.ID, task.Name)
+
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte("{}"))
 }
@@ -142,12 +156,14 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
+		log.Printf("task %s (%s) failed (attempt %d/%d), retrying in %ds: %s", task.ID, task.Name, task.Attempt, task.MaxAttempts, delay, req.Error)
 	} else {
 		// No retries left — mark permanently failed.
 		if err := db.UpdateTask(h.DB, id, "failed", "", req.Error, task.ScheduledAt); err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
+		log.Printf("task %s (%s) permanently failed (attempt %d/%d): %s", task.ID, task.Name, task.Attempt, task.MaxAttempts, req.Error)
 	}
 
 	w.Header().Set("Content-Type", "application/json")

@@ -66,15 +66,8 @@ Task:     pending ──→ running ──→ completed
 
 ## Scheduler (`internal/engine/scheduler.go`)
 
-Runs as a goroutine, ticks every 1 second. Each tick:
+Runs as a goroutine, ticks every 1 second. Only sweeps running workflows (task claiming is handled by the poll endpoint).
 
-**1. Claim pending tasks**
-```sql
-SELECT * FROM tasks WHERE status = 'pending' AND scheduled_at <= :now
-```
-For each: `UPDATE status = 'running', attempt += 1`. Promotes parent workflow `pending → running`.
-
-**2. Sweep running workflows**
 ```sql
 SELECT * FROM workflows WHERE status = 'running'
 ```
@@ -91,7 +84,7 @@ Receives `{ name, input, tasks: [{name, input}] }`. Inserts one `workflows` row 
 SELECT by ID. Returns 404 if not found.
 
 ### `POST /v1/workers/poll` — PollTask
-Long-polls for a `running` task. Checks DB every 100ms up to `timeout_sec` (default 30s). Returns task payload on 200, or 204 No Content on timeout.
+Atomically claims the next eligible `pending` task (SELECT + UPDATE, serialised via single DB connection). Promotes parent workflow `pending → running`. Long-polls every 100ms up to `timeout_sec` (default 30s). Returns task payload on 200, or 204 No Content on timeout. Concurrent workers are safe — no double-assignment.
 
 ### `POST /v1/tasks/{id}/complete` — CompleteTask
 Validates task exists and is `running` (409 otherwise). Updates `status = 'completed'`, stores output. Scheduler sweep handles workflow completion.
@@ -153,20 +146,21 @@ Loop:
 cmd/stitch/main.go                 # Opens DB, registers routes, starts scheduler goroutine, serves :8080
 
 internal/db/
-  schema.go                        # Open() — SQLite in WAL mode, foreign keys on, auto-migrate
+  schema.go                        # Open() — SQLite in WAL mode, foreign keys on, auto-migrate, MaxOpenConns(1)
   workflows.go                     # CreateWorkflow, GetWorkflowByID, UpdateWorkflowStatus, GetWorkflowsByStatus
-  tasks.go                         # CreateTask, GetPendingTasks, GetRunningTask, MarkTaskRunning, UpdateTask, GetTaskByID
+  tasks.go                         # CreateTask, ClaimPendingTask, UpdateTask, GetTaskByID, GetTasksByWorkflowID
 
 internal/api/
   workflows.go                     # Handler struct (holds *sql.DB), CreateWorkflow, GetWorkflow, newID()
   workers.go                       # PollTask, CompleteTask, FailTask, backoff schedule
 
 internal/engine/
-  scheduler.go                     # RunScheduler, tick, allCompleted, anyPermanentlyFailed
+  scheduler.go                     # RunScheduler (sweep-only), tick, allCompleted, anyPermanentlyFailed
 
 sdk/python/stitch/
   __init__.py                      # Exports: Client, Worker, task, workflow
   client.py                        # Workflow, WorkflowRun, Client, @task, @workflow, Worker (~180 lines)
+sdk/python/example.py              # E2E demo: 3-step order processing with retries
 ```
 
 ---

@@ -21,36 +21,13 @@ func RunScheduler(database *sql.DB) {
 }
 
 func tick(database *sql.DB) error {
-	now := time.Now().Unix()
-
-	// Claim pending tasks whose scheduled_at has passed → mark running.
-	tasks, err := db.GetPendingTasks(database, now)
-	if err != nil {
-		return err
-	}
-	for _, task := range tasks {
-		newAttempt := task.Attempt + 1
-		if err := db.MarkTaskRunning(database, task.ID, newAttempt); err != nil {
-			return err
-		}
-		// Promote parent workflow from pending → running on first task claim.
-		wf, err := db.GetWorkflowByID(database, task.WorkflowID)
-		if err != nil {
-			return err
-		}
-		if wf != nil && wf.Status == "pending" {
-			if err := db.UpdateWorkflowStatus(database, wf.ID, "running"); err != nil {
-				return err
-			}
-		}
-		log.Printf("scheduler: task %s claimed (attempt %d)", task.ID, newAttempt)
-	}
-
 	// Sweep running workflows to detect completion or permanent failure.
+	// Task claiming is handled atomically by the poll endpoint (ClaimPendingTask).
 	running, err := db.GetWorkflowsByStatus(database, "running")
 	if err != nil {
 		return err
 	}
+	now := time.Now().Unix()
 	for _, wf := range running {
 		wfTasks, err := db.GetTasksByWorkflowID(database, wf.ID)
 		if err != nil {
@@ -66,6 +43,11 @@ func tick(database *sql.DB) error {
 				return err
 			}
 			log.Printf("scheduler: workflow %s failed", wf.ID)
+		} else if wf.TimeoutSec > 0 && now-wf.UpdatedAt >= int64(wf.TimeoutSec) {
+			if err := db.UpdateWorkflowStatus(database, wf.ID, "failed"); err != nil {
+				return err
+			}
+			log.Printf("scheduler: workflow %s timed out (running > %ds)", wf.ID, wf.TimeoutSec)
 		}
 	}
 
