@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,7 +17,39 @@ import (
 	slog "github.com/stitch-eng/stitch/internal/log"
 )
 
+const usage = `Usage: stitch <command>
+
+Commands:
+  server start          Start the engine on :8080
+  workflow list         List all workflows
+  workflow get <id>     Show a workflow by ID
+`
+
 func main() {
+	if len(os.Args) < 3 {
+		fmt.Print(usage)
+		os.Exit(1)
+	}
+
+	cmd := os.Args[1] + " " + os.Args[2]
+	switch cmd {
+	case "server start":
+		runServer()
+	case "workflow list":
+		workflowList()
+	case "workflow get":
+		if len(os.Args) < 4 {
+			fmt.Fprintln(os.Stderr, "usage: stitch workflow get <id>")
+			os.Exit(1)
+		}
+		workflowGet(os.Args[3])
+	default:
+		fmt.Print(usage)
+		os.Exit(1)
+	}
+}
+
+func runServer() {
 	database, err := db.Open("stitch.db")
 	if err != nil {
 		slog.Error("failed to open db", "error", err)
@@ -28,6 +63,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/workflows", h.CreateWorkflow)
+	mux.HandleFunc("GET /v1/workflows", h.ListWorkflows)
 	mux.HandleFunc("GET /v1/workflows/{id}", h.GetWorkflow)
 	mux.HandleFunc("POST /v1/workers/poll", h.PollTask)
 	mux.HandleFunc("POST /v1/tasks/{id}/complete", h.CompleteTask)
@@ -67,4 +103,48 @@ func main() {
 		slog.Error("server error", "error", err)
 		os.Exit(1)
 	}
+}
+
+const baseURL = "http://localhost:8080"
+
+func workflowList() {
+	resp, err := http.Get(baseURL + "/v1/workflows")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v (is the server running?)\n", err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+
+	var workflows []map[string]any
+	json.NewDecoder(resp.Body).Decode(&workflows)
+
+	if len(workflows) == 0 {
+		fmt.Println("No workflows found.")
+		return
+	}
+
+	fmt.Printf("%-26s  %-20s  %s\n", "ID", "NAME", "STATUS")
+	for _, wf := range workflows {
+		fmt.Printf("%-26s  %-20s  %s\n", wf["ID"], wf["Name"], wf["Status"])
+	}
+}
+
+func workflowGet(id string) {
+	resp, err := http.Get(baseURL + "/v1/workflows/" + id)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v (is the server running?)\n", err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == 404 {
+		fmt.Fprintf(os.Stderr, "workflow not found: %s\n", id)
+		os.Exit(1)
+	}
+
+	body, _ := io.ReadAll(resp.Body)
+	var out map[string]any
+	json.Unmarshal(body, &out)
+	pretty, _ := json.MarshalIndent(out, "", "  ")
+	fmt.Println(string(pretty))
 }

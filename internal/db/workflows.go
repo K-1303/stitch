@@ -13,7 +13,7 @@ type Workflow struct {
 	Input      string // JSON
 	Output     string // JSON
 	Error      string
-	TimeoutSec int    // fail workflow if running longer than this (default 300)
+	TimeoutSec int // fail workflow if running longer than this (default 300)
 	CreatedAt  int64
 	UpdatedAt  int64
 }
@@ -87,4 +87,27 @@ func GetWorkflowByID(database *sql.DB, id string) (*Workflow, error) {
 	wf.Output = output.String
 	wf.Error = wfErr.String
 	return wf, nil
+}
+
+func ListWorkflows(database *sql.DB) ([]*Workflow, error) {
+	rows, err := database.Query(
+		`SELECT id, name, status, input, output, error, timeout_sec, created_at, updated_at FROM workflows ORDER BY created_at DESC`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list workflows: %w", err)
+	}
+	defer rows.Close()
+	var workflows []*Workflow
+	for rows.Next() {
+		wf := &Workflow{}
+		var input, output, wfErr sql.NullString
+		if err := rows.Scan(&wf.ID, &wf.Name, &wf.Status, &input, &output, &wfErr, &wf.TimeoutSec, &wf.CreatedAt, &wf.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan workflow: %w", err)
+		}
+		wf.Input = input.String
+		wf.Output = output.String
+		wf.Error = wfErr.String
+		workflows = append(workflows, wf)
+	}
+	return workflows, rows.Err()
 }

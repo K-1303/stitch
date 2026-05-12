@@ -77,6 +77,16 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(wf)
 }
 
+func (h *Handler) ListWorkflows(w http.ResponseWriter, r *http.Request) {
+	workflows, err := db.ListWorkflows(h.DB)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(workflows)
+}
+
 func (h *Handler) GetWorkflow(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	wf, err := db.GetWorkflowByID(h.DB, id)

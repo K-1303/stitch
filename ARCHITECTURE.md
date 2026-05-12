@@ -76,10 +76,13 @@ For each: load all tasks → if all `completed` → mark workflow `completed`. I
 
 ---
 
-## API Handlers (`internal/api/`)
+## API Endpoints (`internal/api/`)
 
 ### `POST /v1/workflows` — CreateWorkflow
 Receives `{ name, input, tasks: [{name, input}] }`. Inserts one `workflows` row (status=`pending`) + one `tasks` row per task (status=`pending`, max_attempts=3). Returns 201 + workflow JSON.
+
+### `GET /v1/workflows` — ListWorkflows
+Returns all workflows ordered by creation time (newest first).
 
 ### `GET /v1/workflows/{id}` — GetWorkflow
 SELECT by ID. Returns 404 if not found.
@@ -102,9 +105,24 @@ Attempt 2 fails → +30s
 Attempt 3 fails → permanent failure
 ```
 
+### `GET /v1/health`
+Returns 200 `ok`.
+
 ---
 
-## Python SDK (`sdk/python/stitch/client.py`)
+## CLI (`cmd/stitch/main.go`)
+
+The binary serves dual purpose — server and client. Subcommands:
+
+- `stitch server start` — opens DB, registers routes, starts scheduler goroutine, serves on :8080 with graceful shutdown
+- `stitch workflow list` — HTTP client that hits `GET /v1/workflows`, prints tabular output
+- `stitch workflow get <id>` — HTTP client that hits `GET /v1/workflows/{id}`, prints pretty JSON
+
+---
+
+## Python SDK (`sdk/python/stitch/`)
+
+Packaged as `stitch-sdk` on PyPI (`pip install stitch-sdk`).
 
 ### Workflow Dry-Run (Recording)
 
@@ -129,7 +147,7 @@ Wraps `httpx.Client`. Key method:
 
 ### Worker
 
-Builds a `{name → handler}` dispatch table from `@task`-decorated functions. Installs SIGINT/SIGTERM handlers — finishes in-flight task before stopping.
+Builds a `{name → handler}` dispatch table from `@task`-decorated functions. Installs SIGINT/SIGTERM handlers when running on the main thread — finishes in-flight task before stopping.
 
 ```
 Loop:
@@ -144,15 +162,15 @@ Loop:
 ## Repo Map
 
 ```
-cmd/stitch/main.go                 # Entrypoint: DB, routes, scheduler, graceful shutdown (SIGINT/SIGTERM)
+cmd/stitch/main.go                 # CLI: server start, workflow list/get
 
 internal/db/
   schema.go                        # Open() — SQLite in WAL mode, foreign keys on, auto-migrate, MaxOpenConns(1)
-  workflows.go                     # CreateWorkflow, GetWorkflowByID, UpdateWorkflowStatus, GetWorkflowsByStatus
+  workflows.go                     # CreateWorkflow, GetWorkflowByID, ListWorkflows, UpdateWorkflowStatus, GetWorkflowsByStatus
   tasks.go                         # CreateTask, ClaimPendingTask, UpdateTask, GetTaskByID, GetTasksByWorkflowID
 
 internal/api/
-  workflows.go                     # Handler struct (holds *sql.DB), CreateWorkflow, GetWorkflow, newID()
+  workflows.go                     # Handler struct, CreateWorkflow, ListWorkflows, GetWorkflow, newID()
   workers.go                       # PollTask (shutdown-aware), CompleteTask, FailTask, backoff schedule
 
 internal/engine/
@@ -161,10 +179,15 @@ internal/engine/
 internal/log/
   log.go                           # Structured JSON logging via log/slog
 
-sdk/python/stitch/
-  __init__.py                      # Exports: Client, Worker, task, workflow
-  client.py                        # Workflow, WorkflowRun, Client, @task, @workflow, Worker
-sdk/python/example.py              # E2E demo: 3-step order processing with retries
+sdk/python/
+  pyproject.toml                   # Package config for pip install stitch-sdk
+  README.md                        # PyPI package description
+  stitch/__init__.py               # Exports: Client, Worker, task, workflow, __version__
+  stitch/client.py                 # Workflow, WorkflowRun, Client, @task, @workflow, Worker
+  example.py                       # E2E demo: 3-step order processing with retries
+
+examples/
+  ai_agent.py                      # AI content pipeline: LLM calls with rate-limit retries
 ```
 
 ---
@@ -182,3 +205,4 @@ sdk/python/example.py              # E2E demo: 3-step order processing with retr
 | State storage | All in SQLite | No in-memory state, restart-safe |
 | Logging | `log/slog` (JSON) | Structured, stdlib, zero dependencies |
 | Shutdown | `context.Context` + `os.Signal` | Drains in-flight work before exit |
+| SDK packaging | `pyproject.toml` + setuptools | Modern Python standard, pip installable |
