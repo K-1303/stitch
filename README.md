@@ -2,6 +2,8 @@
 
 **A minimal, durable workflow execution engine.** Define tasks as Python functions, chain them into workflows, and let Stitch handle retries, persistence, and crash recovery.
 
+![Stitch Overview](stitch_overview.png)
+
 ## Why Stitch?
 
 You're building a multi-step process — charge a card, create a shipment, send an email. What happens when step 2 fails? What if your server crashes between steps? Stitch solves this:
