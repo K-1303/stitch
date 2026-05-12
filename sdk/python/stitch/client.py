@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
+import signal
 import threading
 import time
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
+
+logger = logging.getLogger("stitch")
 
 
 @dataclass
@@ -89,16 +93,12 @@ class Client:
         return WorkflowRun(self, wf.id)
 
 
-# --- Recording context for workflow dry-runs ---
-
 _recording = threading.local()
 
 
 def _is_recording():
     return getattr(_recording, "_tasks", None) is not None
 
-
-# --- Decorators ---
 
 def task(fn):
     @functools.wraps(fn)
@@ -145,21 +145,44 @@ class Worker:
         self._running = False
 
     def start(self, poll_timeout: int = 30):
-        """Block and poll for tasks until stop() is called."""
+        """Block and poll for tasks. Handles SIGINT/SIGTERM for graceful drain."""
         self._running = True
-        while self._running:
-            try:
-                resp = self._http.post("/v1/workers/poll", json={"timeout_sec": poll_timeout})
-                if resp.status_code == 204:
-                    continue
-                resp.raise_for_status()
-                task_data = resp.json()
-                self._execute(task_data)
-            except Exception as e:
-                if not self._running:
-                    break
-                print(f"[worker] poll error: {e}")
-                time.sleep(1)
+        is_main = threading.current_thread() is threading.main_thread()
+
+        if is_main:
+            prev_sigint = signal.getsignal(signal.SIGINT)
+            prev_sigterm = signal.getsignal(signal.SIGTERM)
+
+            def _shutdown(signum, frame):
+                logger.info("shutdown signal received, draining")
+                self._running = False
+
+            signal.signal(signal.SIGINT, _shutdown)
+            signal.signal(signal.SIGTERM, _shutdown)
+
+        logger.info("worker started", extra={"handlers": list(self._handlers.keys())})
+
+        try:
+            while self._running:
+                try:
+                    resp = self._http.post("/v1/workers/poll", json={"timeout_sec": poll_timeout})
+                    if resp.status_code == 204:
+                        continue
+                    if resp.status_code == 503:
+                        logger.info("server shutting down, stopping worker")
+                        break
+                    resp.raise_for_status()
+                    self._execute(resp.json())
+                except Exception as e:
+                    if not self._running:
+                        break
+                    logger.error("poll error: %s", e)
+                    time.sleep(1)
+        finally:
+            if is_main:
+                signal.signal(signal.SIGINT, prev_sigint)
+                signal.signal(signal.SIGTERM, prev_sigterm)
+            logger.info("worker stopped")
 
     def stop(self):
         self._running = False
@@ -171,6 +194,7 @@ class Worker:
 
         handler = self._handlers.get(name)
         if not handler:
+            logger.error("no handler for task: %s", name)
             self._http.post(f"/v1/tasks/{task_id}/fail", json={"error": f"no handler for task: {name}"})
             return
 
@@ -180,6 +204,7 @@ class Worker:
             result = handler(input_data)
             output = json.dumps(result) if result is not None else "{}"
             self._http.post(f"/v1/tasks/{task_id}/complete", json={"output": json.loads(output)})
+            logger.info("task completed", extra={"task_id": task_id, "task_name": name})
         except Exception as e:
             self._http.post(f"/v1/tasks/{task_id}/fail", json={"error": str(e)})
-
+            logger.warning("task failed", extra={"task_id": task_id, "task_name": name, "error": str(e)})

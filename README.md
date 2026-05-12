@@ -10,6 +10,8 @@ You're building a multi-step process — charge a card, create a shipment, send 
 
 - **Durable execution** — every task's input/output is persisted to SQLite. Crash and restart? Picks up where it left off.
 - **Automatic retries** — failed tasks are retried with exponential backoff (5s → 30s → fail).
+- **Graceful shutdown** — SIGINT/SIGTERM drains in-flight tasks before exit, on both engine and workers.
+- **Structured logging** — JSON logs with workflow/task IDs for every lifecycle event.
 - **Simple API** — decorate Python functions with `@task` and `@workflow`. No YAML, no DSL, no infrastructure.
 
 ## Quickstart
@@ -19,7 +21,7 @@ You're building a multi-step process — charge a card, create a shipment, send 
 ```bash
 go build -o stitch ./cmd/stitch
 ./stitch
-# → stitch listening on :8080
+# → {"level":"INFO","msg":"stitch listening","addr":":8080"}
 ```
 
 ### 2. Write a workflow

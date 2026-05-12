@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/stitch-eng/stitch/internal/db"
+	slog "github.com/stitch-eng/stitch/internal/log"
 )
 
 type Handler struct {
@@ -37,7 +38,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 
 	timeout := req.TimeoutSec
 	if timeout <= 0 {
-		timeout = 300 // default: 5 minutes
+		timeout = 300
 	}
 
 	wf := &db.Workflow{
@@ -48,6 +49,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 		TimeoutSec: timeout,
 	}
 	if err := db.CreateWorkflow(h.DB, wf); err != nil {
+		slog.Error("failed to create workflow", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -62,10 +64,13 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 			Input:       string(t.Input),
 		}
 		if err := db.CreateTask(h.DB, task); err != nil {
+			slog.Error("failed to create task", "workflow_id", wf.ID, "error", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 	}
+
+	slog.Info("workflow created", "workflow_id", wf.ID, "name", wf.Name, "tasks", len(req.Tasks))
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)

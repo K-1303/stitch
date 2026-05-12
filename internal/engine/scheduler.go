@@ -1,28 +1,34 @@
 package engine
 
 import (
+	"context"
 	"database/sql"
-	"log"
 	"time"
 
 	"github.com/stitch-eng/stitch/internal/db"
+	slog "github.com/stitch-eng/stitch/internal/log"
 )
 
-// RunScheduler polls the DB every second, advancing task and workflow state.
-// Intended to run as a goroutine alongside the API server.
-func RunScheduler(database *sql.DB) {
+// RunScheduler polls the DB every second, advancing workflow state.
+// Stops when ctx is cancelled.
+func RunScheduler(ctx context.Context, database *sql.DB) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	for range ticker.C {
-		if err := tick(database); err != nil {
-			log.Printf("scheduler: %v", err)
+	slog.Info("scheduler started")
+	for {
+		select {
+		case <-ctx.Done():
+			slog.Info("scheduler stopped")
+			return
+		case <-ticker.C:
+			if err := tick(database); err != nil {
+				slog.Error("scheduler tick failed", "error", err)
+			}
 		}
 	}
 }
 
 func tick(database *sql.DB) error {
-	// Sweep running workflows to detect completion or permanent failure.
-	// Task claiming is handled atomically by the poll endpoint (ClaimPendingTask).
 	running, err := db.GetWorkflowsByStatus(database, "running")
 	if err != nil {
 		return err
@@ -37,20 +43,19 @@ func tick(database *sql.DB) error {
 			if err := db.UpdateWorkflowStatus(database, wf.ID, "completed"); err != nil {
 				return err
 			}
-			log.Printf("scheduler: workflow %s completed", wf.ID)
+			slog.Info("workflow completed", "workflow_id", wf.ID, "name", wf.Name)
 		} else if anyPermanentlyFailed(wfTasks) {
 			if err := db.UpdateWorkflowStatus(database, wf.ID, "failed"); err != nil {
 				return err
 			}
-			log.Printf("scheduler: workflow %s failed", wf.ID)
+			slog.Warn("workflow failed", "workflow_id", wf.ID, "name", wf.Name)
 		} else if wf.TimeoutSec > 0 && now-wf.UpdatedAt >= int64(wf.TimeoutSec) {
 			if err := db.UpdateWorkflowStatus(database, wf.ID, "failed"); err != nil {
 				return err
 			}
-			log.Printf("scheduler: workflow %s timed out (running > %ds)", wf.ID, wf.TimeoutSec)
+			slog.Warn("workflow timed out", "workflow_id", wf.ID, "timeout_sec", wf.TimeoutSec)
 		}
 	}
-
 	return nil
 }
 
@@ -66,7 +71,6 @@ func allCompleted(tasks []*db.Task) bool {
 	return true
 }
 
-// A task is permanently failed when it has exhausted all attempts and is still failed.
 func anyPermanentlyFailed(tasks []*db.Task) bool {
 	for _, t := range tasks {
 		if t.Status == "failed" && t.Attempt >= t.MaxAttempts {

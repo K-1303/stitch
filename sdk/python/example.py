@@ -1,9 +1,5 @@
 """
 E2E example: 3-step order processing with retries.
-
-Run:
-  Terminal 1:  cd ~/Codes/stitch && ./stitch
-  Terminal 2:  cd ~/Codes/stitch/sdk/python && python example.py
 """
 
 import sys, threading, time, random

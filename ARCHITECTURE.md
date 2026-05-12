@@ -16,6 +16,7 @@ CREATE TABLE workflows (
   input       TEXT,                 -- JSON
   output      TEXT,                 -- JSON
   error       TEXT,
+  timeout_sec INTEGER NOT NULL DEFAULT 300,
   created_at  INTEGER NOT NULL,     -- unix timestamp
   updated_at  INTEGER NOT NULL
 );
@@ -53,7 +54,7 @@ IDs are generated as `<prefix>_<16 hex chars>` (e.g. `wf_a3b8c9d1e2f34567`).
 ```
 Workflow:  pending ──→ running ──→ completed
                           │
-                          └──→ failed (any task permanently fails)
+                          └──→ failed (task permanently fails OR timeout_sec exceeded)
 
 Task:     pending ──→ running ──→ completed
               ↑          │
@@ -66,12 +67,12 @@ Task:     pending ──→ running ──→ completed
 
 ## Scheduler (`internal/engine/scheduler.go`)
 
-Runs as a goroutine, ticks every 1 second. Only sweeps running workflows (task claiming is handled by the poll endpoint).
+Runs as a goroutine, ticks every 1 second. Accepts `context.Context` — stops on cancellation for graceful shutdown. Only sweeps running workflows (task claiming is handled by the poll endpoint).
 
 ```sql
 SELECT * FROM workflows WHERE status = 'running'
 ```
-For each: load all tasks → if all `completed` → mark workflow `completed`. If any task has `status = 'failed' AND attempt >= max_attempts` → mark workflow `failed`.
+For each: load all tasks → if all `completed` → mark workflow `completed`. If any task has `status = 'failed' AND attempt >= max_attempts` → mark workflow `failed`. If `updated_at + timeout_sec < now` → mark workflow `failed` (timeout).
 
 ---
 
@@ -84,7 +85,7 @@ Receives `{ name, input, tasks: [{name, input}] }`. Inserts one `workflows` row 
 SELECT by ID. Returns 404 if not found.
 
 ### `POST /v1/workers/poll` — PollTask
-Atomically claims the next eligible `pending` task (SELECT + UPDATE, serialised via single DB connection). Promotes parent workflow `pending → running`. Long-polls every 100ms up to `timeout_sec` (default 30s). Returns task payload on 200, or 204 No Content on timeout. Concurrent workers are safe — no double-assignment.
+Atomically claims the next eligible `pending` task (SELECT + UPDATE, serialised via single DB connection). Promotes parent workflow `pending → running`. Long-polls every 100ms up to `timeout_sec` (default 30s). Returns task payload on 200, 204 No Content on timeout, or 503 if the server is shutting down. Concurrent workers are safe — no double-assignment.
 
 ### `POST /v1/tasks/{id}/complete` — CompleteTask
 Validates task exists and is `running` (409 otherwise). Updates `status = 'completed'`, stores output. Scheduler sweep handles workflow completion.
@@ -128,7 +129,7 @@ Wraps `httpx.Client`. Key method:
 
 ### Worker
 
-Builds a `{name → handler}` dispatch table from `@task`-decorated functions.
+Builds a `{name → handler}` dispatch table from `@task`-decorated functions. Installs SIGINT/SIGTERM handlers — finishes in-flight task before stopping.
 
 ```
 Loop:
@@ -143,7 +144,7 @@ Loop:
 ## Repo Map
 
 ```
-cmd/stitch/main.go                 # Opens DB, registers routes, starts scheduler goroutine, serves :8080
+cmd/stitch/main.go                 # Entrypoint: DB, routes, scheduler, graceful shutdown (SIGINT/SIGTERM)
 
 internal/db/
   schema.go                        # Open() — SQLite in WAL mode, foreign keys on, auto-migrate, MaxOpenConns(1)
@@ -152,14 +153,17 @@ internal/db/
 
 internal/api/
   workflows.go                     # Handler struct (holds *sql.DB), CreateWorkflow, GetWorkflow, newID()
-  workers.go                       # PollTask, CompleteTask, FailTask, backoff schedule
+  workers.go                       # PollTask (shutdown-aware), CompleteTask, FailTask, backoff schedule
 
 internal/engine/
-  scheduler.go                     # RunScheduler (sweep-only), tick, allCompleted, anyPermanentlyFailed
+  scheduler.go                     # RunScheduler (context-driven), tick, allCompleted, anyPermanentlyFailed
+
+internal/log/
+  log.go                           # Structured JSON logging via log/slog
 
 sdk/python/stitch/
   __init__.py                      # Exports: Client, Worker, task, workflow
-  client.py                        # Workflow, WorkflowRun, Client, @task, @workflow, Worker (~180 lines)
+  client.py                        # Workflow, WorkflowRun, Client, @task, @workflow, Worker
 sdk/python/example.py              # E2E demo: 3-step order processing with retries
 ```
 
@@ -176,3 +180,5 @@ sdk/python/example.py              # E2E demo: 3-step order processing with retr
 | Task isolation | Process boundary | Engine never imports task code, SDK handles dispatch |
 | Workflow definition | Python functions | No YAML/DSL, workflows are just code |
 | State storage | All in SQLite | No in-memory state, restart-safe |
+| Logging | `log/slog` (JSON) | Structured, stdlib, zero dependencies |
+| Shutdown | `context.Context` + `os.Signal` | Drains in-flight work before exit |
