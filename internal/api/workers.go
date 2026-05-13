@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/stitch-eng/stitch/internal/constants"
 	"github.com/stitch-eng/stitch/internal/db"
 	slog "github.com/stitch-eng/stitch/internal/log"
 )
@@ -13,7 +14,7 @@ var backoffDelays = []int64{5, 30} // attempt 1 → +5s, attempt 2 → +30s
 
 type pollRequest struct {
 	Queue      string `json:"queue"`
-	TimeoutSec int    `json:"timeout_sec"`
+	TimeoutSec int64  `json:"timeout_sec"`
 }
 
 type pollResponse struct {
@@ -52,8 +53,8 @@ func (h *Handler) PollTask(w http.ResponseWriter, r *http.Request) {
 		if task != nil {
 			// Promote workflow pending → running on first task claim.
 			wf, err := db.GetWorkflowByID(h.DB, task.WorkflowID)
-			if err == nil && wf != nil && wf.Status == "pending" {
-				_ = db.UpdateWorkflowStatus(h.DB, wf.ID, "running")
+			if err == nil && wf != nil && wf.Status == constants.StatusPending {
+				_ = db.UpdateWorkflowStatus(h.DB, wf.ID, constants.StatusRunning)
 			}
 
 			slog.Info("task claimed",
@@ -100,7 +101,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "task not found", http.StatusNotFound)
 		return
 	}
-	if task.Status != "running" {
+	if task.Status != constants.StatusRunning {
 		http.Error(w, "task is not running", http.StatusConflict)
 		return
 	}
@@ -111,7 +112,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := db.UpdateTask(h.DB, id, "completed", string(req.Output), "", task.ScheduledAt); err != nil {
+	if err := db.UpdateTask(h.DB, id, constants.StatusCompleted, string(req.Output), "", task.ScheduledAt); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -138,7 +139,7 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "task not found", http.StatusNotFound)
 		return
 	}
-	if task.Status != "running" {
+	if task.Status != constants.StatusRunning {
 		http.Error(w, "task is not running", http.StatusConflict)
 		return
 	}
@@ -153,7 +154,7 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 	if task.Attempt < task.MaxAttempts && attemptIdx < len(backoffDelays) {
 		delay := backoffDelays[attemptIdx]
 		scheduledAt := time.Now().Unix() + delay
-		if err := db.UpdateTask(h.DB, id, "pending", "", req.Error, scheduledAt); err != nil {
+		if err := db.UpdateTask(h.DB, id, constants.StatusPending, "", req.Error, scheduledAt); err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
@@ -163,7 +164,7 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 			"error", req.Error,
 		)
 	} else {
-		if err := db.UpdateTask(h.DB, id, "failed", "", req.Error, task.ScheduledAt); err != nil {
+		if err := db.UpdateTask(h.DB, id, constants.StatusFailed, "", req.Error, task.ScheduledAt); err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}

@@ -4,13 +4,15 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+
+	"github.com/stitch-eng/stitch/internal/constants"
 )
 
 type Task struct {
 	ID          string
 	WorkflowID  string
 	Name        string
-	Status      string // pending | running | completed | failed
+	Status      constants.Status // pending | running | completed | failed
 	Attempt     int
 	MaxAttempts int
 	Input       string // JSON
@@ -62,7 +64,7 @@ func ClaimPendingTask(database *sql.DB, now int64) (*Task, error) {
 
 	// Claim it: pending → running, increment attempt.
 	t.Attempt++
-	t.Status = "running"
+	t.Status = constants.StatusRunning
 	_, err = database.Exec(
 		`UPDATE tasks SET status = 'running', attempt = ?, updated_at = ? WHERE id = ? AND status = 'pending'`,
 		t.Attempt, now, t.ID,
@@ -113,7 +115,7 @@ func GetTaskByID(database *sql.DB, id string) (*Task, error) {
 }
 
 // UpdateTask updates a task's status, output/error, and scheduled_at (for retries).
-func UpdateTask(database *sql.DB, id, status, output, taskErr string, scheduledAt int64) error {
+func UpdateTask(database *sql.DB, id string, status constants.Status, output, taskErr string, scheduledAt int64) error {
 	_, err := database.Exec(
 		`UPDATE tasks SET status = ?, output = ?, error = ?, scheduled_at = ?, updated_at = ? WHERE id = ?`,
 		status, output, taskErr, scheduledAt, time.Now().Unix(), id,

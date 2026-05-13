@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS events (
   payload     TEXT,
   created_at  INTEGER NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_workflows_status ON workflows(status);
+CREATE INDEX IF NOT EXISTS idx_tasks_status_scheduled ON tasks(status, scheduled_at);
+CREATE INDEX IF NOT EXISTS idx_tasks_workflow_id ON tasks(workflow_id);
 `
 
 func Open(path string) (*sql.DB, error) {

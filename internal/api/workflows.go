@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/stitch-eng/stitch/internal/constants"
 	"github.com/stitch-eng/stitch/internal/db"
 	slog "github.com/stitch-eng/stitch/internal/log"
 )
@@ -18,7 +19,7 @@ type Handler struct {
 type createWorkflowRequest struct {
 	Name       string          `json:"name"`
 	Input      json.RawMessage `json:"input"`
-	TimeoutSec int             `json:"timeout_sec"`
+	TimeoutSec int64           `json:"timeout_sec"`
 	Tasks      []struct {
 		Name  string          `json:"name"`
 		Input json.RawMessage `json:"input"`
@@ -44,7 +45,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 	wf := &db.Workflow{
 		ID:         newID("wf"),
 		Name:       req.Name,
-		Status:     "pending",
+		Status:     constants.StatusPending,
 		Input:      string(req.Input),
 		TimeoutSec: timeout,
 	}
@@ -59,7 +60,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 			ID:          newID("task"),
 			WorkflowID:  wf.ID,
 			Name:        t.Name,
-			Status:      "pending",
+			Status:      constants.StatusPending,
 			MaxAttempts: 3,
 			Input:       string(t.Input),
 		}

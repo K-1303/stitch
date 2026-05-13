@@ -4,16 +4,18 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+
+	"github.com/stitch-eng/stitch/internal/constants"
 )
 
 type Workflow struct {
 	ID         string
 	Name       string
-	Status     string // pending | running | completed | failed
+	Status     constants.Status
 	Input      string // JSON
 	Output     string // JSON
 	Error      string
-	TimeoutSec int // fail workflow if running longer than this (default 300)
+	TimeoutSec int64 // fail workflow if running longer than this (default 300)
 	CreatedAt  int64
 	UpdatedAt  int64
 }
@@ -33,7 +35,7 @@ func CreateWorkflow(database *sql.DB, wf *Workflow) error {
 }
 
 // UpdateWorkflowStatus sets the status (and updated_at) of a workflow.
-func UpdateWorkflowStatus(database *sql.DB, id, status string) error {
+func UpdateWorkflowStatus(database *sql.DB, id string, status constants.Status) error {
 	_, err := database.Exec(
 		`UPDATE workflows SET status = ?, updated_at = ? WHERE id = ?`,
 		status, time.Now().Unix(), id,
@@ -45,7 +47,7 @@ func UpdateWorkflowStatus(database *sql.DB, id, status string) error {
 }
 
 // GetWorkflowsByStatus returns all workflows with the given status.
-func GetWorkflowsByStatus(database *sql.DB, status string) ([]*Workflow, error) {
+func GetWorkflowsByStatus(database *sql.DB, status constants.Status) ([]*Workflow, error) {
 	rows, err := database.Query(
 		`SELECT id, name, status, input, output, error, timeout_sec, created_at, updated_at FROM workflows WHERE status = ?`,
 		status,

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"time"
 
+	"github.com/stitch-eng/stitch/internal/constants"
 	"github.com/stitch-eng/stitch/internal/db"
 	slog "github.com/stitch-eng/stitch/internal/log"
 )
@@ -29,7 +30,7 @@ func RunScheduler(ctx context.Context, database *sql.DB) {
 }
 
 func tick(database *sql.DB) error {
-	running, err := db.GetWorkflowsByStatus(database, "running")
+	running, err := db.GetWorkflowsByStatus(database, constants.StatusRunning)
 	if err != nil {
 		return err
 	}
@@ -40,17 +41,17 @@ func tick(database *sql.DB) error {
 			return err
 		}
 		if allCompleted(wfTasks) {
-			if err := db.UpdateWorkflowStatus(database, wf.ID, "completed"); err != nil {
+			if err := db.UpdateWorkflowStatus(database, wf.ID, constants.StatusCompleted); err != nil {
 				return err
 			}
 			slog.Info("workflow completed", "workflow_id", wf.ID, "name", wf.Name)
 		} else if anyPermanentlyFailed(wfTasks) {
-			if err := db.UpdateWorkflowStatus(database, wf.ID, "failed"); err != nil {
+			if err := db.UpdateWorkflowStatus(database, wf.ID, constants.StatusFailed); err != nil {
 				return err
 			}
 			slog.Warn("workflow failed", "workflow_id", wf.ID, "name", wf.Name)
-		} else if wf.TimeoutSec > 0 && now-wf.UpdatedAt >= int64(wf.TimeoutSec) {
-			if err := db.UpdateWorkflowStatus(database, wf.ID, "failed"); err != nil {
+		} else if wf.TimeoutSec > 0 && now-wf.UpdatedAt >= wf.TimeoutSec {
+			if err := db.UpdateWorkflowStatus(database, wf.ID, constants.StatusFailed); err != nil {
 				return err
 			}
 			slog.Warn("workflow timed out", "workflow_id", wf.ID, "timeout_sec", wf.TimeoutSec)
@@ -64,7 +65,7 @@ func allCompleted(tasks []*db.Task) bool {
 		return false
 	}
 	for _, t := range tasks {
-		if t.Status != "completed" {
+		if t.Status != constants.StatusCompleted {
 			return false
 		}
 	}
@@ -73,7 +74,7 @@ func allCompleted(tasks []*db.Task) bool {
 
 func anyPermanentlyFailed(tasks []*db.Task) bool {
 	for _, t := range tasks {
-		if t.Status == "failed" && t.Attempt >= t.MaxAttempts {
+		if t.Status == constants.StatusFailed && t.Attempt >= t.MaxAttempts {
 			return true
 		}
 	}
