@@ -114,7 +114,7 @@ Returns 200 `ok`.
 
 The binary serves dual purpose — server and client. Subcommands:
 
-- `stitch server start` — opens DB, registers routes, starts scheduler goroutine, serves on :8080 with graceful shutdown
+- `stitch server start [--port PORT] [--db PATH]` — opens DB, registers routes, starts scheduler goroutine, serves on the given port (default :8080) with graceful shutdown. `--db` sets the SQLite path (default `stitch.db`).
 - `stitch workflow list` — HTTP client that hits `GET /v1/workflows`, prints tabular output
 - `stitch workflow get <id>` — HTTP client that hits `GET /v1/workflows/{id}`, prints pretty JSON
 
@@ -157,15 +157,36 @@ Loop:
   POST /tasks/:id/complete {output}  OR  /tasks/:id/fail {error}
 ```
 
+### Embedded Server (`stitch/_server.py`)
+
+The SDK bundles pre-compiled Go server binaries for each platform (`stitch/_bin/`). When `Client()` is instantiated without a `base_url`, the `EmbeddedServer` class:
+
+1. Detects the current platform and locates the matching binary
+2. Picks a random free port, creates a temporary SQLite database
+3. Launches the server as a subprocess: `stitch server start --port <random> --db /tmp/stitch_<pid>.db`
+4. Polls `GET /v1/health` until the server is ready (up to 10s)
+5. Returns the URL to the Client
+6. Cleans up on `Client.close()`, `with` block exit, or `atexit`
+
+Two modes of operation:
+
+| Mode | Code | When |
+|------|------|------|
+| **Embedded** (default) | `Client()` | Dev, single-machine, simple deployments |
+| **Remote** | `Client("https://stitch.myco.com")` | Multi-worker, production at scale |
+
 ---
 
 ## Repo Map
 
 ```
-cmd/stitch/main.go                 # CLI: server start, workflow list/get
+cmd/stitch/main.go                 # CLI: server start (--port, --db), workflow list/get
+
+internal/constants/
+  status.go                        # Status type: StatusPending, StatusRunning, StatusCompleted, StatusFailed
 
 internal/db/
-  schema.go                        # Open() — SQLite in WAL mode, foreign keys on, auto-migrate, MaxOpenConns(1)
+  schema.go                        # Open() — SQLite in WAL mode, foreign keys on, auto-migrate, MaxOpenConns(1), indexes
   workflows.go                     # CreateWorkflow, GetWorkflowByID, ListWorkflows, UpdateWorkflowStatus, GetWorkflowsByStatus
   tasks.go                         # CreateTask, ClaimPendingTask, UpdateTask, GetTaskByID, GetTasksByWorkflowID
 
@@ -182,9 +203,14 @@ internal/log/
 sdk/python/
   pyproject.toml                   # Package config for pip install stitch-sdk
   README.md                        # PyPI package description
-  stitch/__init__.py               # Exports: Client, Worker, task, workflow, __version__
-  stitch/client.py                 # Workflow, WorkflowRun, Client, @task, @workflow, Worker
+  stitch/__init__.py               # Exports: Client, Worker, EmbeddedServer, task, workflow, __version__
+  stitch/client.py                 # Workflow, WorkflowRun, Client (auto-start), @task, @workflow, Worker
+  stitch/_server.py                # EmbeddedServer: subprocess management, health check, cleanup
+  stitch/_bin/                     # Pre-compiled Go binaries (per platform, not in git)
   example.py                       # E2E demo: 3-step order processing with retries
+
+scripts/
+  build_sdk.sh                     # Cross-compile Go binary for all platforms into sdk/python/stitch/_bin/
 
 examples/
   ai_agent.py                      # AI content pipeline: LLM calls with rate-limit retries

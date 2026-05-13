@@ -13,8 +13,8 @@ Stitch automatically retries failed tasks with backoff (5s → 30s → fail),
 so the pipeline completes even when individual calls are flaky.
 
 Usage:
-  Terminal 1:  ./stitch server start
-  Terminal 2:  .venv/bin/python examples/ai_agent.py
+  pip install stitch-sdk
+  python examples/ai_agent.py
 """
 
 import threading
@@ -70,7 +70,7 @@ def ai_content_pipeline(inp):
 # ── Main ──
 
 if __name__ == "__main__":
-    client = stitch.Client("http://localhost:8080")
+    client = stitch.Client()  # auto-starts embedded server
 
     all_tasks = [research_topic, write_draft, review_content]
     worker = stitch.Worker(client, tasks=all_tasks)
@@ -97,5 +97,3 @@ if __name__ == "__main__":
         worker.stop()
         client.close()
 
-    # Show the workflow in the CLI
-    print(f"\n  💡 Run './stitch workflow get {run.id}' to inspect the result")

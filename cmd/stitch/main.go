@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,47 +15,45 @@ import (
 	slog "github.com/stitch-eng/stitch/internal/log"
 )
 
-const usage = `Usage: stitch <command>
+const usage = `Usage: stitch server start [--port PORT] [--db PATH]
 
-Commands:
-  server start          Start the engine on :8080
-  workflow list         List all workflows
-  workflow get <id>     Show a workflow by ID
+Start the Stitch workflow engine (default: :8080, stitch.db)
 `
 
 func main() {
-	if len(os.Args) < 3 {
+	if len(os.Args) < 3 || os.Args[1]+" "+os.Args[2] != "server start" {
 		fmt.Print(usage)
 		os.Exit(1)
 	}
 
-	cmd := os.Args[1] + " " + os.Args[2]
-	switch cmd {
-	case "server start":
-		runServer()
-	case "workflow list":
-		workflowList()
-	case "workflow get":
-		if len(os.Args) < 4 {
-			fmt.Fprintln(os.Stderr, "usage: stitch workflow get <id>")
-			os.Exit(1)
+	port := "8080"
+	dbPath := "stitch.db"
+	for i := 3; i < len(os.Args); i++ {
+		switch os.Args[i] {
+		case "--port":
+			if i+1 < len(os.Args) {
+				port = os.Args[i+1]
+				i++
+			}
+		case "--db":
+			if i+1 < len(os.Args) {
+				dbPath = os.Args[i+1]
+				i++
+			}
 		}
-		workflowGet(os.Args[3])
-	default:
-		fmt.Print(usage)
-		os.Exit(1)
 	}
+	runServer(port, dbPath)
 }
 
-func runServer() {
-	database, err := db.Open("stitch.db")
+func runServer(port, dbPath string) {
+	database, err := db.Open(dbPath)
 	if err != nil {
 		slog.Error("failed to open db", "error", err)
 		os.Exit(1)
 	}
 	defer database.Close()
 
-	slog.Info("db ready")
+	slog.Info("db ready", "path", dbPath)
 
 	h := &api.Handler{DB: database}
 
@@ -78,7 +74,8 @@ func runServer() {
 
 	go engine.RunScheduler(ctx, database)
 
-	srv := &http.Server{Addr: ":8080", Handler: mux}
+	addr := ":" + port
+	srv := &http.Server{Addr: addr, Handler: mux}
 
 	// Graceful shutdown: SIGINT/SIGTERM → drain connections → stop scheduler.
 	go func() {
@@ -98,53 +95,9 @@ func runServer() {
 		slog.Info("shutdown complete")
 	}()
 
-	slog.Info("stitch listening", "addr", ":8080")
+	slog.Info("stitch listening", "addr", addr)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		slog.Error("server error", "error", err)
 		os.Exit(1)
 	}
-}
-
-const baseURL = "http://localhost:8080"
-
-func workflowList() {
-	resp, err := http.Get(baseURL + "/v1/workflows")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v (is the server running?)\n", err)
-		os.Exit(1)
-	}
-	defer resp.Body.Close()
-
-	var workflows []map[string]any
-	json.NewDecoder(resp.Body).Decode(&workflows)
-
-	if len(workflows) == 0 {
-		fmt.Println("No workflows found.")
-		return
-	}
-
-	fmt.Printf("%-26s  %-20s  %s\n", "ID", "NAME", "STATUS")
-	for _, wf := range workflows {
-		fmt.Printf("%-26s  %-20s  %s\n", wf["ID"], wf["Name"], wf["Status"])
-	}
-}
-
-func workflowGet(id string) {
-	resp, err := http.Get(baseURL + "/v1/workflows/" + id)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v (is the server running?)\n", err)
-		os.Exit(1)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == 404 {
-		fmt.Fprintf(os.Stderr, "workflow not found: %s\n", id)
-		os.Exit(1)
-	}
-
-	body, _ := io.ReadAll(resp.Body)
-	var out map[string]any
-	json.Unmarshal(body, &out)
-	pretty, _ := json.MarshalIndent(out, "", "  ")
-	fmt.Println(string(pretty))
 }

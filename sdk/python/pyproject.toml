@@ -31,3 +31,6 @@ Issues = "https://github.com/stitch-eng/stitch/issues"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["stitch*"]
+
+[tool.setuptools.package-data]
+stitch = ["_bin/*"]

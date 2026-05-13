@@ -3,9 +3,8 @@
 *.json
 **/__pycache__
 .venv
-stitch
+/stitch
 ROADMAP.md
 dist/
 build/
 *.egg-info/
-

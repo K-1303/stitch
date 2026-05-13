@@ -13,6 +13,8 @@ from typing import Any
 
 import httpx
 
+from ._server import EmbeddedServer
+
 logger = logging.getLogger("stitch")
 
 
@@ -56,11 +58,31 @@ class WorkflowRun:
 
 
 class Client:
-    def __init__(self, base_url: str = "http://localhost:8080"):
+    """Stitch workflow client.
+
+    If no ``base_url`` is provided, an embedded Stitch server is started
+    automatically as a subprocess. The server is stopped when :meth:`close`
+    is called (or when the ``with`` block exits).
+
+    Args:
+        base_url: URL of an existing Stitch server. If ``None``, an embedded
+            server is started on a random port.
+    """
+
+    def __init__(self, base_url: str | None = None):
+        self._server: EmbeddedServer | None = None
+
+        if base_url is None:
+            self._server = EmbeddedServer()
+            base_url = self._server.url
+
         self._http = httpx.Client(base_url=base_url.rstrip("/"), timeout=30)
 
     def close(self):
         self._http.close()
+        if self._server is not None:
+            self._server.stop()
+            self._server = None
 
     def __enter__(self):
         return self
