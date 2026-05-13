@@ -17,23 +17,12 @@ You're building a multi-step process — charge a card, create a shipment, send 
 ## Install
 
 ```bash
-# Engine (Go)
-go build -o stitch ./cmd/stitch
-
-# SDK (Python)
 pip install stitch-sdk
 ```
 
 ## Quickstart
 
-### 1. Start the engine
-
-```bash
-./stitch server start
-# → {"level":"INFO","msg":"stitch listening","addr":":8080"}
-```
-
-### 2. Write a workflow
+### 1. Write a workflow
 
 ```python
 import stitch
@@ -52,10 +41,15 @@ def process_order(input):
     send_email(email=input["email"], order_id=input["order_id"])
 ```
 
-### 3. Run it
+### 2. Run it
 
 ```python
-client = stitch.Client("http://localhost:8080")
+import threading
+
+client = stitch.Client()  # auto-starts the engine
+worker = stitch.Worker(client, tasks=[charge_payment, send_email])
+threading.Thread(target=worker.start, daemon=True).start()
+
 result = client.run(process_order, input={
     "order_id": "ORD-001",
     "amount": 9897,
@@ -63,22 +57,10 @@ result = client.run(process_order, input={
 }).wait()
 
 print(result.status)  # → "completed"
+client.close()
 ```
 
-### 4. Start a worker (separate process)
-
-```python
-worker = stitch.Worker(client, tasks=[charge_payment, send_email])
-worker.start()  # blocks, polls for tasks, executes them
-```
-
-## CLI
-
-```
-stitch server start          Start the engine on :8080
-stitch workflow list         List all workflows
-stitch workflow get <id>     Show a workflow by ID
-```
+No server to manage. No infrastructure to set up. Just `pip install` and go.
 
 ## How It Works
 
@@ -89,7 +71,6 @@ stitch workflow get <id>     Show a workflow by ID
 
 ## Examples
 
-- [`sdk/python/example.py`](sdk/python/example.py) — 3-step order processing (payment → shipment → email)
 - [`examples/ai_agent.py`](examples/ai_agent.py) — AI content pipeline with simulated LLM rate-limit retries
 
 ## Tech Stack

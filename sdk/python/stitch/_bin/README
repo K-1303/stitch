@@ -1,3 +1,5 @@
-# This directory holds platform-specific Stitch server binaries.
-# Binaries are placed here during the build process (see scripts/build_sdk.sh).
-# They are NOT checked into version control.
+# This directory holds the pre-compiled Stitch server binary.
+# The binary is committed to the repo and bundled into the pip wheel.
+#
+# To rebuild for your platform:
+#   go build -ldflags="-s -w" -o sdk/python/stitch/_bin/stitch-linux-amd64 ./cmd/stitch

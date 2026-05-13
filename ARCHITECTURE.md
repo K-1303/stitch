@@ -110,13 +110,11 @@ Returns 200 `ok`.
 
 ---
 
-## CLI (`cmd/stitch/main.go`)
+## Server Binary (`cmd/stitch/main.go`)
 
-The binary serves dual purpose — server and client. Subcommands:
+Single command: `stitch server start [--port PORT] [--db PATH]`
 
-- `stitch server start [--port PORT] [--db PATH]` — opens DB, registers routes, starts scheduler goroutine, serves on the given port (default :8080) with graceful shutdown. `--db` sets the SQLite path (default `stitch.db`).
-- `stitch workflow list` — HTTP client that hits `GET /v1/workflows`, prints tabular output
-- `stitch workflow get <id>` — HTTP client that hits `GET /v1/workflows/{id}`, prints pretty JSON
+Opens the SQLite database, registers API routes, starts the scheduler goroutine, and serves HTTP on the given port (default :8080) with graceful shutdown. Users never run this directly — the Python SDK auto-launches it.
 
 ---
 
@@ -159,7 +157,7 @@ Loop:
 
 ### Embedded Server (`stitch/_server.py`)
 
-The SDK bundles pre-compiled Go server binaries for each platform (`stitch/_bin/`). When `Client()` is instantiated without a `base_url`, the `EmbeddedServer` class:
+The SDK bundles a pre-compiled Go server binary (`stitch/_bin/`), committed to the repo and included in the pip wheel. When `Client()` is instantiated without a `base_url`, the `EmbeddedServer` class:
 
 1. Detects the current platform and locates the matching binary
 2. Picks a random free port, creates a temporary SQLite database
@@ -180,7 +178,7 @@ Two modes of operation:
 ## Repo Map
 
 ```
-cmd/stitch/main.go                 # CLI: server start (--port, --db), workflow list/get
+cmd/stitch/main.go                 # Server: stitch server start (--port, --db)
 
 internal/constants/
   status.go                        # Status type: StatusPending, StatusRunning, StatusCompleted, StatusFailed
@@ -206,11 +204,7 @@ sdk/python/
   stitch/__init__.py               # Exports: Client, Worker, EmbeddedServer, task, workflow, __version__
   stitch/client.py                 # Workflow, WorkflowRun, Client (auto-start), @task, @workflow, Worker
   stitch/_server.py                # EmbeddedServer: subprocess management, health check, cleanup
-  stitch/_bin/                     # Pre-compiled Go binaries (per platform, not in git)
-  example.py                       # E2E demo: 3-step order processing with retries
-
-scripts/
-  build_sdk.sh                     # Cross-compile Go binary for all platforms into sdk/python/stitch/_bin/
+  stitch/_bin/                     # Pre-compiled Go binary (committed to repo, bundled in wheel)
 
 examples/
   ai_agent.py                      # AI content pipeline: LLM calls with rate-limit retries
@@ -232,3 +226,4 @@ examples/
 | Logging | `log/slog` (JSON) | Structured, stdlib, zero dependencies |
 | Shutdown | `context.Context` + `os.Signal` | Drains in-flight work before exit |
 | SDK packaging | `pyproject.toml` + setuptools | Modern Python standard, pip installable |
+| Server distribution | Embedded binary in pip wheel | User runs `pip install` only, no Go needed |
