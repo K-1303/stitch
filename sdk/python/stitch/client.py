@@ -9,6 +9,7 @@ import signal
 import threading
 import time
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 
 import httpx
@@ -18,11 +19,18 @@ from ._server import EmbeddedServer
 logger = logging.getLogger("stitch")
 
 
+class WorkflowStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
 @dataclass
 class Workflow:
     id: str
     name: str
-    status: str
+    status: WorkflowStatus
     input: Any = None
     output: Any = None
     error: str | None = None
@@ -30,7 +38,7 @@ class Workflow:
     @classmethod
     def _from(cls, d: dict) -> Workflow:
         return cls(
-            id=d["ID"], name=d["Name"], status=d["Status"],
+            id=d["ID"], name=d["Name"], status=WorkflowStatus(d["Status"]),
             input=d.get("Input"), output=d.get("Output"),
             error=d.get("Error") or None,
         )
@@ -48,8 +56,8 @@ class WorkflowRun:
         deadline = time.monotonic() + timeout
         while True:
             wf = self.status()
-            if wf.status in ("completed", "failed"):
-                if wf.status == "failed":
+            if wf.status in (WorkflowStatus.COMPLETED, WorkflowStatus.FAILED):
+                if wf.status == WorkflowStatus.FAILED:
                     raise RuntimeError(f"Workflow {self.id} failed: {wf.error}")
                 return wf
             if time.monotonic() >= deadline:

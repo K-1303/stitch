@@ -81,9 +81,6 @@ For each: load all tasks → if all `completed` → mark workflow `completed`. I
 ### `POST /v1/workflows` — CreateWorkflow
 Receives `{ name, input, tasks: [{name, input}] }`. Inserts one `workflows` row (status=`pending`) + one `tasks` row per task (status=`pending`, max_attempts=3). Returns 201 + workflow JSON.
 
-### `GET /v1/workflows` — ListWorkflows
-Returns all workflows ordered by creation time (newest first).
-
 ### `GET /v1/workflows/{id}` — GetWorkflow
 SELECT by ID. Returns 404 if not found.
 
@@ -185,11 +182,11 @@ internal/constants/
 
 internal/db/
   schema.go                        # Open() — SQLite in WAL mode, foreign keys on, auto-migrate, MaxOpenConns(1), indexes
-  workflows.go                     # CreateWorkflow, GetWorkflowByID, ListWorkflows, UpdateWorkflowStatus, GetWorkflowsByStatus
+  workflows.go                     # CreateWorkflow, GetWorkflowByID, UpdateWorkflowStatus, GetWorkflowsByStatus
   tasks.go                         # CreateTask, ClaimPendingTask, UpdateTask, GetTaskByID, GetTasksByWorkflowID
 
 internal/api/
-  workflows.go                     # Handler struct, CreateWorkflow, ListWorkflows, GetWorkflow, newID()
+  workflows.go                     # Handler struct, CreateWorkflow, GetWorkflow, newID()
   workers.go                       # PollTask (shutdown-aware), CompleteTask, FailTask, backoff schedule
 
 internal/engine/

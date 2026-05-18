@@ -59,7 +59,6 @@ func runServer(port, dbPath string) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/workflows", h.CreateWorkflow)
-	mux.HandleFunc("GET /v1/workflows", h.ListWorkflows)
 	mux.HandleFunc("GET /v1/workflows/{id}", h.GetWorkflow)
 	mux.HandleFunc("POST /v1/workers/poll", h.PollTask)
 	mux.HandleFunc("POST /v1/tasks/{id}/complete", h.CompleteTask)
