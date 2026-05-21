@@ -11,6 +11,7 @@ import (
 type Workflow struct {
 	ID         string
 	Name       string
+	TenantID   string
 	Status     constants.Status
 	Input      string // JSON
 	Output     string // JSON
@@ -20,13 +21,14 @@ type Workflow struct {
 	UpdatedAt  int64
 }
 
-func CreateWorkflow(database *sql.DB, wf *Workflow) error {
+func CreateWorkflow(database *sql.DB, wf *Workflow, tenantID string) error {
+	wf.TenantID = tenantID
 	now := time.Now().Unix()
 	wf.CreatedAt = now
 	wf.UpdatedAt = now
 	_, err := database.Exec(
-		`INSERT INTO workflows (id, name, status, input, timeout_sec, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		wf.ID, wf.Name, wf.Status, wf.Input, wf.TimeoutSec, wf.CreatedAt, wf.UpdatedAt,
+		`INSERT INTO workflows (id, name, tenant_id, status, input, timeout_sec, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		wf.ID, wf.Name, wf.TenantID, wf.Status, wf.Input, wf.TimeoutSec, wf.CreatedAt, wf.UpdatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("create workflow: %w", err)
@@ -49,7 +51,7 @@ func UpdateWorkflowStatus(database *sql.DB, id string, status constants.Status) 
 // GetWorkflowsByStatus returns all workflows with the given status.
 func GetWorkflowsByStatus(database *sql.DB, status constants.Status) ([]*Workflow, error) {
 	rows, err := database.Query(
-		`SELECT id, name, status, input, output, error, timeout_sec, created_at, updated_at FROM workflows WHERE status = ?`,
+		`SELECT id, name, tenant_id, status, input, output, error, timeout_sec, created_at, updated_at FROM workflows WHERE status = ?`,
 		status,
 	)
 	if err != nil {
@@ -60,7 +62,7 @@ func GetWorkflowsByStatus(database *sql.DB, status constants.Status) ([]*Workflo
 	for rows.Next() {
 		wf := &Workflow{}
 		var input, output, wfErr sql.NullString
-		if err := rows.Scan(&wf.ID, &wf.Name, &wf.Status, &input, &output, &wfErr, &wf.TimeoutSec, &wf.CreatedAt, &wf.UpdatedAt); err != nil {
+		if err := rows.Scan(&wf.ID, &wf.Name, &wf.TenantID, &wf.Status, &input, &output, &wfErr, &wf.TimeoutSec, &wf.CreatedAt, &wf.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan workflow: %w", err)
 		}
 		wf.Input = input.String
@@ -71,14 +73,14 @@ func GetWorkflowsByStatus(database *sql.DB, status constants.Status) ([]*Workflo
 	return workflows, rows.Err()
 }
 
-func GetWorkflowByID(database *sql.DB, id string) (*Workflow, error) {
+func GetWorkflowByID(database *sql.DB, id, tenantID string) (*Workflow, error) {
 	row := database.QueryRow(
-		`SELECT id, name, status, input, output, error, timeout_sec, created_at, updated_at FROM workflows WHERE id = ?`,
-		id,
+		`SELECT id, name, tenant_id, status, input, output, error, timeout_sec, created_at, updated_at FROM workflows WHERE id = ? AND tenant_id = ?`,
+		id, tenantID,
 	)
 	wf := &Workflow{}
 	var input, output, wfErr sql.NullString
-	err := row.Scan(&wf.ID, &wf.Name, &wf.Status, &input, &output, &wfErr, &wf.TimeoutSec, &wf.CreatedAt, &wf.UpdatedAt)
+	err := row.Scan(&wf.ID, &wf.Name, &wf.TenantID, &wf.Status, &input, &output, &wfErr, &wf.TimeoutSec, &wf.CreatedAt, &wf.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

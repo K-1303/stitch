@@ -10,6 +10,7 @@ You're building a multi-step process — charge a card, create a shipment, send 
 
 - **Durable execution** — every task's input/output is persisted to SQLite. Crash and restart? Picks up where it left off.
 - **Automatic retries** — failed tasks are retried with exponential backoff (5s → 30s → fail).
+- **Multi-tenant ready** — `tenant_id` isolation on every table. Share one server across teams; each sees only their own workflows.
 - **Graceful shutdown** — SIGINT/SIGTERM drains in-flight tasks before exit, on both engine and workers.
 - **Structured logging** — JSON logs with workflow/task IDs for every lifecycle event.
 - **Simple API** — decorate Python functions with `@task` and `@workflow`. No YAML, no DSL, no infrastructure.
@@ -86,3 +87,4 @@ No server to manage. No infrastructure to set up. Just `pip install` and go.
 ## Docs
 
 - [Architecture](ARCHITECTURE.md) — data model, state machine, scheduler, SDK internals, design decisions
+- [Roadmap](ROADMAP.md) — multi-tenancy implementation plan and phase-level breakdown

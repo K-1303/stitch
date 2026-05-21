@@ -6,12 +6,13 @@ Detailed internals for contributors. For a high-level overview, see [README.md](
 
 ## Data Model
 
-Three SQLite tables. Schema auto-migrated on startup.
+Four SQLite tables. Schema auto-migrated on startup.
 
 ```sql
 CREATE TABLE workflows (
   id          TEXT PRIMARY KEY,
   name        TEXT NOT NULL,
+  tenant_id   TEXT NOT NULL DEFAULT '',  -- multi-tenancy isolation
   status      TEXT NOT NULL,        -- pending | running | completed | failed
   input       TEXT,                 -- JSON
   output      TEXT,                 -- JSON
@@ -24,6 +25,7 @@ CREATE TABLE workflows (
 CREATE TABLE tasks (
   id           TEXT PRIMARY KEY,
   workflow_id  TEXT NOT NULL REFERENCES workflows(id),
+  tenant_id    TEXT NOT NULL DEFAULT '',  -- denormalized from workflow for query perf
   name         TEXT NOT NULL,
   status       TEXT NOT NULL,       -- pending | running | completed | failed
   attempt      INTEGER DEFAULT 0,
@@ -43,7 +45,17 @@ CREATE TABLE events (
   payload     TEXT,
   created_at  INTEGER NOT NULL
 );
+
+CREATE TABLE api_keys (
+  id         TEXT PRIMARY KEY,
+  key_hash   TEXT NOT NULL UNIQUE,  -- SHA-256 of the raw API key
+  tenant_id  TEXT NOT NULL,
+  name       TEXT,                  -- human label
+  created_at INTEGER NOT NULL
+);
 ```
+
+Indexes include tenant-scoped composites (`idx_workflows_tenant_status`, `idx_tasks_tenant_status`) for efficient per-tenant queries.
 
 IDs are generated as `<prefix>_<16 hex chars>` (e.g. `wf_a3b8c9d1e2f34567`).
 
@@ -79,19 +91,19 @@ For each: load all tasks → if all `completed` → mark workflow `completed`. I
 ## API Endpoints (`internal/api/`)
 
 ### `POST /v1/workflows` — CreateWorkflow
-Receives `{ name, input, tasks: [{name, input}] }`. Inserts one `workflows` row (status=`pending`) + one `tasks` row per task (status=`pending`, max_attempts=3). Returns 201 + workflow JSON.
+Receives `{ name, input, tasks: [{name, input}] }`. Inserts one `workflows` row (status=`pending`, `tenant_id` from context) + one `tasks` row per task (status=`pending`, max_attempts=3, inherits `tenant_id`). Returns 201 + workflow JSON.
 
 ### `GET /v1/workflows/{id}` — GetWorkflow
-SELECT by ID. Returns 404 if not found.
+SELECT by ID scoped to caller's `tenant_id`. Returns 404 if not found or belongs to another tenant.
 
 ### `POST /v1/workers/poll` — PollTask
-Atomically claims the next eligible `pending` task (SELECT + UPDATE, serialised via single DB connection). Promotes parent workflow `pending → running`. Long-polls every 100ms up to `timeout_sec` (default 30s). Returns task payload on 200, 204 No Content on timeout, or 503 if the server is shutting down. Concurrent workers are safe — no double-assignment.
+Atomically claims the next eligible `pending` task scoped to the caller's `tenant_id` (SELECT + UPDATE, serialised via single DB connection). Promotes parent workflow `pending → running`. Long-polls every 100ms up to `timeout_sec` (default 30s). Returns task payload on 200, 204 No Content on timeout, or 503 if the server is shutting down. Concurrent workers are safe — no double-assignment.
 
 ### `POST /v1/tasks/{id}/complete` — CompleteTask
-Validates task exists and is `running` (409 otherwise). Updates `status = 'completed'`, stores output. Scheduler sweep handles workflow completion.
+Validates task exists, belongs to caller's tenant, and is `running` (409 otherwise). Updates `status = 'completed'`, stores output. Scheduler sweep handles workflow completion.
 
 ### `POST /v1/tasks/{id}/fail` — FailTask
-Validates task is `running`. Applies retry logic:
+Validates task is `running` and belongs to caller's tenant. Applies retry logic:
 - **Retries remain** (`attempt < max_attempts`): set `status = 'pending'`, `scheduled_at = now + backoff`
 - **Exhausted**: set `status = 'failed'`. Scheduler marks workflow `failed`.
 
@@ -181,9 +193,10 @@ internal/constants/
   status.go                        # Status type: StatusPending, StatusRunning, StatusCompleted, StatusFailed
 
 internal/db/
-  schema.go                        # Open() — SQLite in WAL mode, foreign keys on, auto-migrate, MaxOpenConns(1), indexes
-  workflows.go                     # CreateWorkflow, GetWorkflowByID, UpdateWorkflowStatus, GetWorkflowsByStatus
-  tasks.go                         # CreateTask, ClaimPendingTask, UpdateTask, GetTaskByID, GetTasksByWorkflowID
+  schema.go                        # Open() — SQLite in WAL mode, foreign keys on, auto-migrate, MaxOpenConns(1), indexes, api_keys table
+  workflows.go                     # Workflow struct (with TenantID), CreateWorkflow(tenantID), GetWorkflowByID(tenantID), UpdateWorkflowStatus, GetWorkflowsByStatus
+  tasks.go                         # Task struct (with TenantID), CreateTask(tenantID), ClaimPendingTask(tenantID), GetTaskByID(tenantID), UpdateTask, GetTasksByWorkflowID
+  api_keys.go                      # APIKey struct, CreateAPIKey, LookupTenantByKeyHash
 
 internal/api/
   workflows.go                     # Handler struct, CreateWorkflow, GetWorkflow, newID()
@@ -224,3 +237,4 @@ examples/
 | Shutdown | `context.Context` + `os.Signal` | Drains in-flight work before exit |
 | SDK packaging | `pyproject.toml` + setuptools | Modern Python standard, pip installable |
 | Server distribution | Embedded binary in pip wheel | User runs `pip install` only, no Go needed |
+| Tenant isolation | `tenant_id` on every row + query filter | No JOINs needed, scheduler stays global |

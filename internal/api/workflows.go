@@ -49,7 +49,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 		Input:      string(req.Input),
 		TimeoutSec: timeout,
 	}
-	if err := db.CreateWorkflow(h.DB, wf); err != nil {
+	if err := db.CreateWorkflow(h.DB, wf, ""); err != nil {
 		slog.Error("failed to create workflow", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -64,7 +64,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 			MaxAttempts: 3,
 			Input:       string(t.Input),
 		}
-		if err := db.CreateTask(h.DB, task); err != nil {
+		if err := db.CreateTask(h.DB, task, ""); err != nil {
 			slog.Error("failed to create task", "workflow_id", wf.ID, "error", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
@@ -81,7 +81,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) GetWorkflow(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	wf, err := db.GetWorkflowByID(h.DB, id)
+	wf, err := db.GetWorkflowByID(h.DB, id, "")
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
