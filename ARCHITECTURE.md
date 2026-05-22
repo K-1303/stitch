@@ -38,14 +38,6 @@ CREATE TABLE tasks (
   updated_at   INTEGER NOT NULL
 );
 
-CREATE TABLE events (
-  id          TEXT PRIMARY KEY,
-  workflow_id TEXT NOT NULL REFERENCES workflows(id),
-  type        TEXT NOT NULL,
-  payload     TEXT,
-  created_at  INTEGER NOT NULL
-);
-
 CREATE TABLE api_keys (
   id         TEXT PRIMARY KEY,
   key_hash   TEXT NOT NULL UNIQUE,  -- SHA-256 of the raw API key
@@ -84,7 +76,7 @@ Runs as a goroutine, ticks every 1 second. Accepts `context.Context` — stops o
 ```sql
 SELECT * FROM workflows WHERE status = 'running'
 ```
-For each: load all tasks → if all `completed` → mark workflow `completed`. If any task has `status = 'failed' AND attempt >= max_attempts` → mark workflow `failed`. If `updated_at + timeout_sec < now` → mark workflow `failed` (timeout).
+For each: load all tasks → if all `completed` → mark workflow `completed`. If any task has `status = 'failed' AND attempt >= max_attempts` → mark workflow `failed`. If `created_at + timeout_sec < now` → mark workflow `failed` (timeout).
 
 ---
 
@@ -194,8 +186,8 @@ internal/constants/
 
 internal/db/
   schema.go                        # Open() — SQLite in WAL mode, foreign keys on, auto-migrate, MaxOpenConns(1), indexes, api_keys table
-  workflows.go                     # Workflow struct (with TenantID), CreateWorkflow(tenantID), GetWorkflowByID(tenantID), UpdateWorkflowStatus, GetWorkflowsByStatus
-  tasks.go                         # Task struct (with TenantID), CreateTask(tenantID), ClaimPendingTask(tenantID), GetTaskByID(tenantID), UpdateTask, GetTasksByWorkflowID
+  workflows.go                     # Workflow struct (with TenantID), CreateWorkflow, CreateWorkflowTx, GetWorkflowByID, UpdateWorkflowStatus, GetWorkflowsByStatus
+  tasks.go                         # Task struct (with TenantID), CreateTask, CreateTaskTx, ClaimPendingTask, GetTaskByID, UpdateTask, GetTasksByWorkflowID
   api_keys.go                      # APIKey struct, CreateAPIKey, LookupTenantByKeyHash
 
 internal/api/

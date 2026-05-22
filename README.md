@@ -66,7 +66,7 @@ No server to manage. No infrastructure to set up. Just `pip install` and go.
 ## How It Works
 
 1. **You submit a workflow** — the SDK dry-runs your `@workflow` function to discover the task list, sends it to the engine
-2. **Engine persists everything** — workflow + tasks stored in SQLite with status `pending`
+2. **Engine atomically persists everything** — workflow + tasks stored in a single SQLite transaction with status `pending`
 3. **Workers claim tasks** — poll the engine, atomically claim a `pending` task, execute your Python function, report success/failure
 4. **Engine handles failures** — retries with backoff, marks workflow `completed` or `failed`
 
