@@ -37,14 +37,6 @@ CREATE TABLE IF NOT EXISTS tasks (
   updated_at   INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS events (
-  id          TEXT PRIMARY KEY,
-  workflow_id TEXT NOT NULL REFERENCES workflows(id),
-  type        TEXT NOT NULL,
-  payload     TEXT,
-  created_at  INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS api_keys (
   id         TEXT PRIMARY KEY,
   key_hash   TEXT NOT NULL UNIQUE,

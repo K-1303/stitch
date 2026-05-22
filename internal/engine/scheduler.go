@@ -50,7 +50,7 @@ func tick(database *sql.DB) error {
 				return err
 			}
 			slog.Warn("workflow failed", "workflow_id", wf.ID, "name", wf.Name)
-		} else if wf.TimeoutSec > 0 && now-wf.UpdatedAt >= wf.TimeoutSec {
+		} else if wf.TimeoutSec > 0 && now-wf.CreatedAt >= wf.TimeoutSec {
 			if err := db.UpdateWorkflowStatus(database, wf.ID, constants.StatusFailed); err != nil {
 				return err
 			}

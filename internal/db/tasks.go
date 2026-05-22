@@ -9,19 +9,19 @@ import (
 )
 
 type Task struct {
-	ID          string
-	WorkflowID  string
-	TenantID    string
-	Name        string
-	Status      constants.Status // pending | running | completed | failed
-	Attempt     int
-	MaxAttempts int
-	Input       string // JSON
-	Output      string // JSON
-	Error       string
-	ScheduledAt int64
-	CreatedAt   int64
-	UpdatedAt   int64
+	ID          string           `json:"id"`
+	WorkflowID  string           `json:"workflow_id"`
+	TenantID    string           `json:"tenant_id"`
+	Name        string           `json:"name"`
+	Status      constants.Status `json:"status"`
+	Attempt     int              `json:"attempt"`
+	MaxAttempts int              `json:"max_attempts"`
+	Input       string           `json:"input"`
+	Output      string           `json:"output"`
+	Error       string           `json:"error"`
+	ScheduledAt int64            `json:"scheduled_at"`
+	CreatedAt   int64            `json:"created_at"`
+	UpdatedAt   int64            `json:"updated_at"`
 }
 
 func CreateTask(database *sql.DB, task *Task, tenantID string) error {
@@ -30,6 +30,25 @@ func CreateTask(database *sql.DB, task *Task, tenantID string) error {
 	task.CreatedAt = now
 	task.UpdatedAt = now
 	_, err := database.Exec(
+		`INSERT INTO tasks (id, workflow_id, tenant_id, name, status, attempt, max_attempts, input, scheduled_at, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		task.ID, task.WorkflowID, task.TenantID, task.Name, task.Status,
+		task.Attempt, task.MaxAttempts, task.Input,
+		task.ScheduledAt, task.CreatedAt, task.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("create task: %w", err)
+	}
+	return nil
+}
+
+// CreateTaskTx inserts a task within an existing transaction.
+func CreateTaskTx(tx *sql.Tx, task *Task, tenantID string) error {
+	task.TenantID = tenantID
+	now := time.Now().Unix()
+	task.CreatedAt = now
+	task.UpdatedAt = now
+	_, err := tx.Exec(
 		`INSERT INTO tasks (id, workflow_id, tenant_id, name, status, attempt, max_attempts, input, scheduled_at, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		task.ID, task.WorkflowID, task.TenantID, task.Name, task.Status,

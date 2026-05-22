@@ -9,16 +9,16 @@ import (
 )
 
 type Workflow struct {
-	ID         string
-	Name       string
-	TenantID   string
-	Status     constants.Status
-	Input      string // JSON
-	Output     string // JSON
-	Error      string
-	TimeoutSec int64 // fail workflow if running longer than this (default 300)
-	CreatedAt  int64
-	UpdatedAt  int64
+	ID         string           `json:"id"`
+	Name       string           `json:"name"`
+	TenantID   string           `json:"tenant_id"`
+	Status     constants.Status `json:"status"`
+	Input      string           `json:"input"`
+	Output     string           `json:"output"`
+	Error      string           `json:"error"`
+	TimeoutSec int64            `json:"timeout_sec"`
+	CreatedAt  int64            `json:"created_at"`
+	UpdatedAt  int64            `json:"updated_at"`
 }
 
 func CreateWorkflow(database *sql.DB, wf *Workflow, tenantID string) error {
@@ -27,6 +27,22 @@ func CreateWorkflow(database *sql.DB, wf *Workflow, tenantID string) error {
 	wf.CreatedAt = now
 	wf.UpdatedAt = now
 	_, err := database.Exec(
+		`INSERT INTO workflows (id, name, tenant_id, status, input, timeout_sec, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		wf.ID, wf.Name, wf.TenantID, wf.Status, wf.Input, wf.TimeoutSec, wf.CreatedAt, wf.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("create workflow: %w", err)
+	}
+	return nil
+}
+
+// CreateWorkflowTx inserts a workflow within an existing transaction.
+func CreateWorkflowTx(tx *sql.Tx, wf *Workflow, tenantID string) error {
+	wf.TenantID = tenantID
+	now := time.Now().Unix()
+	wf.CreatedAt = now
+	wf.UpdatedAt = now
+	_, err := tx.Exec(
 		`INSERT INTO workflows (id, name, tenant_id, status, input, timeout_sec, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		wf.ID, wf.Name, wf.TenantID, wf.Status, wf.Input, wf.TimeoutSec, wf.CreatedAt, wf.UpdatedAt,
 	)

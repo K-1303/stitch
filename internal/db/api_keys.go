@@ -8,11 +8,11 @@ import (
 
 // APIKey represents a stored API key (only the hash is persisted).
 type APIKey struct {
-	ID        string
-	KeyHash   string
-	TenantID  string
-	Name      string
-	CreatedAt int64
+	ID        string `json:"id"`
+	KeyHash   string `json:"key_hash"`
+	TenantID  string `json:"tenant_id"`
+	Name      string `json:"name"`
+	CreatedAt int64  `json:"created_at"`
 }
 
 // CreateAPIKey inserts a new API key record.

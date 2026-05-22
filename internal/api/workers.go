@@ -13,8 +13,7 @@ import (
 var backoffDelays = []int64{5, 30} // attempt 1 → +5s, attempt 2 → +30s
 
 type pollRequest struct {
-	Queue      string `json:"queue"`
-	TimeoutSec int64  `json:"timeout_sec"`
+	TimeoutSec int64 `json:"timeout_sec"`
 }
 
 type pollResponse struct {
@@ -29,7 +28,7 @@ type pollResponse struct {
 func (h *Handler) PollTask(w http.ResponseWriter, r *http.Request) {
 	var req pollRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 	if req.TimeoutSec <= 0 {
@@ -39,7 +38,7 @@ func (h *Handler) PollTask(w http.ResponseWriter, r *http.Request) {
 	deadline := time.Now().Add(time.Duration(req.TimeoutSec) * time.Second)
 	for {
 		if r.Context().Err() != nil {
-			http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+			jsonError(w, "server shutting down", http.StatusServiceUnavailable)
 			return
 		}
 
@@ -47,7 +46,7 @@ func (h *Handler) PollTask(w http.ResponseWriter, r *http.Request) {
 		task, err := db.ClaimPendingTask(h.DB, "", now)
 		if err != nil {
 			slog.Error("poll: claim error", "error", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			jsonError(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 		if task != nil {
@@ -78,7 +77,7 @@ func (h *Handler) PollTask(w http.ResponseWriter, r *http.Request) {
 
 		select {
 		case <-r.Context().Done():
-			http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+			jsonError(w, "server shutting down", http.StatusServiceUnavailable)
 			return
 		case <-time.After(100 * time.Millisecond):
 		}
@@ -94,26 +93,26 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 
 	task, err := db.GetTaskByID(h.DB, id, "")
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		jsonError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	if task == nil {
-		http.Error(w, "task not found", http.StatusNotFound)
+		jsonError(w, "task not found", http.StatusNotFound)
 		return
 	}
 	if task.Status != constants.StatusRunning {
-		http.Error(w, "task is not running", http.StatusConflict)
+		jsonError(w, "task is not running", http.StatusConflict)
 		return
 	}
 
 	var req completeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
 	if err := db.UpdateTask(h.DB, id, constants.StatusCompleted, string(req.Output), "", task.ScheduledAt); err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		jsonError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -132,21 +131,21 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 
 	task, err := db.GetTaskByID(h.DB, id, "")
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		jsonError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	if task == nil {
-		http.Error(w, "task not found", http.StatusNotFound)
+		jsonError(w, "task not found", http.StatusNotFound)
 		return
 	}
 	if task.Status != constants.StatusRunning {
-		http.Error(w, "task is not running", http.StatusConflict)
+		jsonError(w, "task is not running", http.StatusConflict)
 		return
 	}
 
 	var req failRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
+		jsonError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
@@ -155,7 +154,7 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 		delay := backoffDelays[attemptIdx]
 		scheduledAt := time.Now().Unix() + delay
 		if err := db.UpdateTask(h.DB, id, constants.StatusPending, "", req.Error, scheduledAt); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			jsonError(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 		slog.Warn("task failed, retrying",
@@ -165,7 +164,7 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 		)
 	} else {
 		if err := db.UpdateTask(h.DB, id, constants.StatusFailed, "", req.Error, task.ScheduledAt); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			jsonError(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 		slog.Error("task permanently failed",
@@ -178,3 +177,4 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte("{}"))
 }
+

@@ -38,9 +38,9 @@ class Workflow:
     @classmethod
     def _from(cls, d: dict) -> Workflow:
         return cls(
-            id=d["ID"], name=d["Name"], status=WorkflowStatus(d["Status"]),
-            input=d.get("Input"), output=d.get("Output"),
-            error=d.get("Error") or None,
+            id=d["id"], name=d["name"], status=WorkflowStatus(d["status"]),
+            input=d.get("input"), output=d.get("output"),
+            error=d.get("error") or None,
         )
 
 
@@ -232,8 +232,8 @@ class Worker:
             if isinstance(input_data, str):
                 input_data = json.loads(input_data) if input_data else {}
             result = handler(input_data)
-            output = json.dumps(result) if result is not None else "{}"
-            self._http.post(f"/v1/tasks/{task_id}/complete", json={"output": json.loads(output)})
+            output = result if result is not None else {}
+            self._http.post(f"/v1/tasks/{task_id}/complete", json={"output": output})
             logger.info("task completed", extra={"task_id": task_id, "task_name": name})
         except Exception as e:
             self._http.post(f"/v1/tasks/{task_id}/fail", json={"error": str(e)})
