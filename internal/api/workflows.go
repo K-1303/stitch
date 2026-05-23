@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/stitch-eng/stitch/internal/constants"
 	slog "github.com/stitch-eng/stitch/internal/log"
@@ -31,6 +32,7 @@ type createWorkflowRequest struct {
 		Name        string          `json:"name"`
 		Input       json.RawMessage `json:"input"`
 		MaxAttempts *int            `json:"max_attempts"`
+		DependsOn   []string        `json:"depends_on"`
 	} `json:"tasks"`
 }
 
@@ -84,6 +86,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 			Status:      constants.StatusPending,
 			MaxAttempts: maxAttempts,
 			Input:       string(t.Input),
+			DependsOn:   strings.Join(t.DependsOn, ","),
 		}
 		if err := h.Store.CreateTaskTx(r.Context(), tx, task, tenantID); err != nil {
 			slog.Error("failed to create task", "workflow_id", wf.ID, "error", err)
@@ -118,6 +121,49 @@ func (h *Handler) GetWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(wf)
+}
+
+func (h *Handler) ListWorkflows(w http.ResponseWriter, r *http.Request) {
+	tenantID := TenantIDFromContext(r.Context())
+	status := constants.Status(r.URL.Query().Get("status"))
+
+	limit := 20
+	if l := r.URL.Query().Get("limit"); l != "" {
+		fmt.Sscanf(l, "%d", &limit)
+	}
+	offset := 0
+	if o := r.URL.Query().Get("offset"); o != "" {
+		fmt.Sscanf(o, "%d", &offset)
+	}
+
+	wfs, err := h.Store.ListWorkflows(r.Context(), tenantID, status, limit, offset)
+	if err != nil {
+		jsonError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if wfs == nil {
+		wfs = []*store.Workflow{}
+	}
+	json.NewEncoder(w).Encode(wfs)
+}
+
+func (h *Handler) CancelWorkflow(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	tenantID := TenantIDFromContext(r.Context())
+
+	err := h.Store.CancelWorkflow(r.Context(), id, tenantID)
+	if err != nil {
+		if err.Error() == "workflow not found or not cancellable" {
+			jsonError(w, err.Error(), http.StatusConflict)
+			return
+		}
+		jsonError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func newID(prefix string) string {

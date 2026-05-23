@@ -131,12 +131,30 @@ class Client:
         return WorkflowRun(self, wf.id)
 
 
-_recording = threading.local()
+class TaskOutputRef:
+    def __init__(self, task_name: str):
+        self.task_name = task_name
 
+_recording = threading.local()
 
 def _is_recording():
     return getattr(_recording, "_tasks", None) is not None
 
+def _extract_deps(inp, deps: set):
+    if isinstance(inp, dict):
+        for k, v in list(inp.items()):
+            if isinstance(v, TaskOutputRef):
+                deps.add(v.task_name)
+                inp[k] = None
+            else:
+                _extract_deps(v, deps)
+    elif isinstance(inp, list):
+        for i, v in enumerate(inp):
+            if isinstance(v, TaskOutputRef):
+                deps.add(v.task_name)
+                inp[i] = None
+            else:
+                _extract_deps(v, deps)
 
 def task(max_attempts=None):
     def decorator(fn):
@@ -146,11 +164,15 @@ def task(max_attempts=None):
             if isinstance(input_data, str):
                 inp = json.loads(input_data)
             if _is_recording():
+                deps = set()
+                _extract_deps(inp, deps)
                 t = {"name": fn.__name__, "input": inp}
+                if deps:
+                    t["depends_on"] = list(deps)
                 if wrapper._stitch_max_attempts is not None:
                     t["max_attempts"] = wrapper._stitch_max_attempts
                 _recording._tasks.append(t)
-                return inp
+                return TaskOutputRef(fn.__name__)
             return fn(**inp)
 
         wrapper._stitch_task = True

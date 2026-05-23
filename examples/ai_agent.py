@@ -62,9 +62,9 @@ def review_content(draft):
 
 @stitch.workflow
 def ai_content_pipeline(inp):
-    research_topic(topic=inp["topic"])
-    write_draft(topic=inp["topic"], research="<from previous step>")
-    review_content(draft="<from previous step>")
+    research = research_topic(topic=inp["topic"])
+    draft = write_draft(topic=inp["topic"], research=research)
+    review_content(draft=draft)
 
 
 # ── Main ──

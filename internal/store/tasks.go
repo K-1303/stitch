@@ -20,21 +20,22 @@ type Task struct {
 	Input       string           `json:"input"`
 	Output      string           `json:"output"`
 	Error       string           `json:"error"`
+	DependsOn   string           `json:"depends_on"`
 	ScheduledAt int64            `json:"scheduled_at"`
 	CreatedAt   int64            `json:"created_at"`
 	UpdatedAt   int64            `json:"updated_at"`
 }
 
-const taskColumns = `id, workflow_id, tenant_id, name, status, attempt, max_attempts, input, output, error, scheduled_at, created_at, updated_at`
+const taskColumns = `id, workflow_id, tenant_id, name, status, attempt, max_attempts, input, output, error, depends_on, scheduled_at, created_at, updated_at`
 
 func scanTask(scanner interface{ Scan(dest ...any) error }) (*Task, error) {
 	t := &Task{}
-	var input, output, taskErr sql.NullString
+	var input, output, taskErr, dependsOn sql.NullString
 	var scheduledAt sql.NullInt64
 	if err := scanner.Scan(
 		&t.ID, &t.WorkflowID, &t.TenantID, &t.Name, &t.Status,
 		&t.Attempt, &t.MaxAttempts,
-		&input, &output, &taskErr,
+		&input, &output, &taskErr, &dependsOn,
 		&scheduledAt, &t.CreatedAt, &t.UpdatedAt,
 	); err != nil {
 		return nil, err
@@ -42,6 +43,7 @@ func scanTask(scanner interface{ Scan(dest ...any) error }) (*Task, error) {
 	t.Input = input.String
 	t.Output = output.String
 	t.Error = taskErr.String
+	t.DependsOn = dependsOn.String
 	t.ScheduledAt = scheduledAt.Int64
 	return t, nil
 }
@@ -64,10 +66,10 @@ func (s *Store) createTask(ctx context.Context, q Querier, task *Task, tenantID 
 	task.CreatedAt = now
 	task.UpdatedAt = now
 	_, err := q.ExecContext(ctx,
-		s.rebind(`INSERT INTO tasks (id, workflow_id, tenant_id, name, status, attempt, max_attempts, input, scheduled_at, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		s.rebind(`INSERT INTO tasks (id, workflow_id, tenant_id, name, status, attempt, max_attempts, input, depends_on, scheduled_at, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		task.ID, task.WorkflowID, task.TenantID, task.Name, task.Status,
-		task.Attempt, task.MaxAttempts, task.Input,
+		task.Attempt, task.MaxAttempts, task.Input, task.DependsOn,
 		task.ScheduledAt, task.CreatedAt, task.UpdatedAt,
 	)
 	if err != nil {
@@ -93,8 +95,15 @@ func (s *Store) ClaimPendingTask(ctx context.Context, tenantID string, now int64
 
 func (s *Store) claimPendingTaskSQLite(ctx context.Context, tenantID string, now int64) (*Task, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT `+taskColumns+` FROM tasks WHERE status = 'pending' AND tenant_id = ? AND scheduled_at <= ?
-		 ORDER BY scheduled_at ASC LIMIT 1`,
+		`SELECT `+taskColumns+` FROM tasks t 
+		 WHERE t.status = 'pending' AND t.tenant_id = ? AND t.scheduled_at <= ?
+		 AND (t.depends_on = '' OR NOT EXISTS (
+			 SELECT 1 FROM tasks t2 
+			 WHERE t2.workflow_id = t.workflow_id 
+			 AND t2.status != 'completed' 
+			 AND ',' || t.depends_on || ',' LIKE '%,' || t2.name || ',%'
+		 ))
+		 ORDER BY t.scheduled_at ASC LIMIT 1`,
 		tenantID, now,
 	)
 	t, err := scanTask(row)
@@ -120,12 +129,18 @@ func (s *Store) claimPendingTaskSQLite(ctx context.Context, tenantID string, now
 
 func (s *Store) claimPendingTaskPG(ctx context.Context, tenantID string, now int64) (*Task, error) {
 	row := s.db.QueryRowContext(ctx,
-		`UPDATE tasks
+		 `UPDATE tasks
 		 SET status = 'running', attempt = attempt + 1, updated_at = $1
 		 WHERE id = (
-		     SELECT id FROM tasks
-		     WHERE status = 'pending' AND tenant_id = $2 AND scheduled_at <= $3
-		     ORDER BY scheduled_at ASC
+		     SELECT t.id FROM tasks t
+		     WHERE t.status = 'pending' AND t.tenant_id = $2 AND t.scheduled_at <= $3
+			 AND (t.depends_on = '' OR NOT EXISTS (
+				 SELECT 1 FROM tasks t2 
+				 WHERE t2.workflow_id = t.workflow_id 
+				 AND t2.status != 'completed' 
+				 AND ',' || t.depends_on || ',' LIKE '%,' || t2.name || ',%'
+			 ))
+		     ORDER BY t.scheduled_at ASC
 		     LIMIT 1
 		     FOR UPDATE SKIP LOCKED
 		 )

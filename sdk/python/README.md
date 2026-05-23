@@ -1,16 +1,19 @@
-# stitch-sdk
+# stitch-eng-sdk
 
 Python SDK for the [Stitch](https://github.com/stitch-eng/stitch) workflow execution engine.
 
 ## Install
 
 ```bash
-pip install stitch-sdk
+pip install stitch-eng-sdk
 ```
 
-## Usage
+## Quickstart (Embedded Zero-Config Mode)
+
+Stitch comes with an embedded Go binary so you don't even need to start a server locally!
 
 ```python
+import threading
 import stitch
 
 @stitch.task(max_attempts=5)
@@ -18,16 +21,23 @@ def charge_payment(order_id, amount):
     return {"txn_id": "txn_123"}
 
 @stitch.task
-def send_email(email, order_id):
+def send_email(email, txn_id):
     return {"sent": True}
 
 @stitch.workflow
-def process_order(input):
-    charge_payment(order_id=input["order_id"], amount=input["amount"])
-    send_email(email=input["email"], order_id=input["order_id"])
+def process_order(inp):
+    # Pass the output of one task directly to the next to create a dependency!
+    payment = charge_payment(order_id=inp["order_id"], amount=inp["amount"])
+    send_email(email=inp["email"], txn_id=payment["txn_id"])
 
-# Submit and wait
-client = stitch.Client("http://localhost:8080")
+# 1. Start the embedded server and client
+client = stitch.Client()
+
+# 2. Start a background worker to poll for tasks
+worker = stitch.Worker(client, tasks=[charge_payment, send_email])
+threading.Thread(target=worker.start, daemon=True).start()
+
+# 3. Submit the workflow and wait for it to finish!
 result = client.run(process_order, input={
     "order_id": "ORD-001",
     "amount": 9897,
@@ -35,20 +45,32 @@ result = client.run(process_order, input={
 }).wait()
 
 print(result.status)  # → "completed"
-print(result.output)  # → {'charge_payment': {'txn_id': 'txn_123'}, 'send_email': {'sent': True}}
+
+worker.stop()
+client.close()
 ```
 
-## Worker
+## Remote Servers & Async Support
+
+If you have a remote production server, you can pass the URL and an API key:
 
 ```python
-worker = stitch.Worker(client, tasks=[charge_payment, send_email])
-worker.start()  # blocks, polls for tasks, executes them
+client = stitch.Client("https://stitch.mycompany.com", api_key="sk_secret")
+```
+
+The SDK also provides an `AsyncClient` for modern `asyncio` applications like FastAPI:
+
+```python
+from stitch import AsyncClient
+
+async with AsyncClient("http://localhost:8080") as client:
+    run = await client.run(process_order, input={"amount": 100})
+    result = await run.wait()
 ```
 
 ## Requirements
 
 - Python ≥ 3.9
-- A running Stitch engine (or use the embedded zero-config mode)
 
 ## License
 

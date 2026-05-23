@@ -30,10 +30,10 @@ Options:
 `
 
 func main() {
-	if len(os.Args) < 3 || os.Args[1]+" "+os.Args[2] != "server start" {
-		fmt.Print(usage)
-		os.Exit(1)
-	}
+	runCLI()
+}
+
+func runServerCmd() {
 
 	port := os.Getenv("STITCH_PORT")
 	if port == "" {
@@ -133,7 +133,9 @@ func runServer(port, dbPath, adminKey string, shutdownTimeout time.Duration) {
 	// Authenticated routes — wrapped by AuthMiddleware.
 	authedMux := http.NewServeMux()
 	authedMux.HandleFunc("POST /v1/workflows", h.CreateWorkflow)
+	authedMux.HandleFunc("GET /v1/workflows", h.ListWorkflows)
 	authedMux.HandleFunc("GET /v1/workflows/{id}", h.GetWorkflow)
+	authedMux.HandleFunc("POST /v1/workflows/{id}/cancel", h.CancelWorkflow)
 	authedMux.HandleFunc("POST /v1/workers/poll", h.PollTask)
 	authedMux.HandleFunc("POST /v1/tasks/{id}/complete", h.CompleteTask)
 	authedMux.HandleFunc("POST /v1/tasks/{id}/fail", h.FailTask)
