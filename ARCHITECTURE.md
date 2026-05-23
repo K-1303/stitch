@@ -80,7 +80,23 @@ For each: load all tasks → if all `completed` → mark workflow `completed`. I
 
 ---
 
+## Authentication (`internal/api/auth.go`)
+
+API key auth middleware that runs before every `/v1/` handler (except health):
+
+1. Read `Authorization: Bearer <key>` header
+2. SHA-256 hash the raw key
+3. Look up `tenant_id` via `db.LookupTenantByKeyHash()`
+4. Inject `tenant_id` into request context
+5. Return 401 JSON error if key is missing or invalid
+
+**Local mode bypass:** When no admin key is configured (`h.AdminKey == ""`), the middleware skips authentication entirely and injects `tenant_id = ""`. This keeps local dev zero-config — just `pip install` and go.
+
+---
+
 ## API Endpoints (`internal/api/`)
+
+All `/v1/` endpoints except `/v1/health` require a valid `Authorization: Bearer <key>` header when auth is enabled. The `tenant_id` is extracted from context (set by `AuthMiddleware`) for every DB call.
 
 ### `POST /v1/workflows` — CreateWorkflow
 Receives `{ name, input, tasks: [{name, input}] }`. Inserts one `workflows` row (status=`pending`, `tenant_id` from context) + one `tasks` row per task (status=`pending`, max_attempts=3, inherits `tenant_id`). Returns 201 + workflow JSON.
@@ -106,16 +122,29 @@ Attempt 2 fails → +30s
 Attempt 3 fails → permanent failure
 ```
 
+### `POST /v1/admin/api-keys` — CreateAPIKey
+Receives `{ tenant_id, name }`. Generates a raw key (`sk_` + 32 random hex bytes), SHA-256 hashes it, stores the hash via `db.CreateAPIKey()`. Returns 201 + `{ key, id, tenant_id, name }`. The raw key is returned **only once** — only the hash is persisted.
+
 ### `GET /v1/health`
-Returns 200 `ok`.
+Returns 200 `{"status": "ok"}`. **Unauthenticated** — always accessible for load balancer health checks.
 
 ---
 
 ## Server Binary (`cmd/stitch/main.go`)
 
-Single command: `stitch server start [--port PORT] [--db PATH]`
+Single command: `stitch server start [--port PORT] [--db PATH] [--admin-key KEY]`
 
 Opens the SQLite database, registers API routes, starts the scheduler goroutine, and serves HTTP on the given port (default :8080) with graceful shutdown. Users never run this directly — the Python SDK auto-launches it.
+
+### Admin Key Bootstrap
+
+The `--admin-key` flag (or `STITCH_ADMIN_KEY` env var) seeds the first API key on startup:
+- SHA-256 hashes the provided key
+- Checks if it already exists in the DB (idempotent — safe to restart)
+- If new, inserts it as `tenant_id = "admin"`, `name = "bootstrap"`
+- All `/v1/` routes (except health) are wrapped by `AuthMiddleware`
+
+When no admin key is set, auth is disabled entirely (local dev mode).
 
 ---
 
@@ -140,7 +169,19 @@ Recording mode:  @task fn called  →  appends {name, input} to list, returns in
 
 ### Client
 
-Wraps `httpx.Client`. Key method:
+Wraps `httpx.Client`. Accepts optional `api_key` for authenticated remote servers.
+
+```python
+# Local embedded mode — no auth needed
+client = stitch.Client()
+
+# Remote mode with auth
+client = stitch.Client("https://stitch.myco.com", api_key="sk_abc123")
+```
+
+When `api_key` is provided with a `base_url`, the `Authorization: Bearer <key>` header is set on all HTTP requests. In embedded mode (no `base_url`), auth is skipped.
+
+Key methods:
 - `run(workflow_fn, input)` → dry-runs to collect tasks → `POST /v1/workflows` → returns `WorkflowRun`
 - `WorkflowRun.wait()` → polls `GET /v1/workflows/:id` every 1s until `completed` or `failed`
 
@@ -172,14 +213,14 @@ Two modes of operation:
 | Mode | Code | When |
 |------|------|------|
 | **Embedded** (default) | `Client()` | Dev, single-machine, simple deployments |
-| **Remote** | `Client("https://stitch.myco.com")` | Multi-worker, production at scale |
+| **Remote** | `Client("https://stitch.myco.com", api_key="sk_...")` | Multi-worker, production at scale |
 
 ---
 
 ## Repo Map
 
 ```
-cmd/stitch/main.go                 # Server: stitch server start (--port, --db)
+cmd/stitch/main.go                 # Server: stitch server start (--port, --db, --admin-key)
 
 internal/constants/
   status.go                        # Status type: StatusPending, StatusRunning, StatusCompleted, StatusFailed
@@ -191,7 +232,9 @@ internal/db/
   api_keys.go                      # APIKey struct, CreateAPIKey, LookupTenantByKeyHash
 
 internal/api/
-  workflows.go                     # Handler struct, CreateWorkflow, GetWorkflow, newID()
+  auth.go                          # AuthMiddleware, TenantIDFromContext, sha256Hex, local-mode bypass
+  admin.go                         # CreateAPIKey handler (POST /v1/admin/api-keys)
+  workflows.go                     # Handler struct (DB + AdminKey), CreateWorkflow, GetWorkflow, newID()
   workers.go                       # PollTask (shutdown-aware), CompleteTask, FailTask, backoff schedule
 
 internal/engine/
@@ -204,7 +247,7 @@ sdk/python/
   pyproject.toml                   # Package config for pip install stitch-sdk
   README.md                        # PyPI package description
   stitch/__init__.py               # Exports: Client, Worker, EmbeddedServer, task, workflow, __version__
-  stitch/client.py                 # Workflow, WorkflowRun, Client (auto-start), @task, @workflow, Worker
+  stitch/client.py                 # Workflow, WorkflowRun, Client (auto-start, api_key auth), @task, @workflow, Worker
   stitch/_server.py                # EmbeddedServer: subprocess management, health check, cleanup
   stitch/_bin/                     # Pre-compiled Go binary (committed to repo, bundled in wheel)
 

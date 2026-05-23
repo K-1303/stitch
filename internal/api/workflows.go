@@ -13,7 +13,8 @@ import (
 )
 
 type Handler struct {
-	DB *sql.DB
+	DB       *sql.DB
+	AdminKey string // When set, AuthMiddleware enforces API key auth.
 }
 
 // jsonError writes a JSON-formatted error response.
@@ -66,7 +67,8 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 		Input:      string(req.Input),
 		TimeoutSec: timeout,
 	}
-	if err := db.CreateWorkflowTx(tx, wf, ""); err != nil {
+	tenantID := TenantIDFromContext(r.Context())
+	if err := db.CreateWorkflowTx(tx, wf, tenantID); err != nil {
 		slog.Error("failed to create workflow", "error", err)
 		jsonError(w, "internal error", http.StatusInternalServerError)
 		return
@@ -81,7 +83,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 			MaxAttempts: 3,
 			Input:       string(t.Input),
 		}
-		if err := db.CreateTaskTx(tx, task, ""); err != nil {
+		if err := db.CreateTaskTx(tx, task, tenantID); err != nil {
 			slog.Error("failed to create task", "workflow_id", wf.ID, "error", err)
 			jsonError(w, "internal error", http.StatusInternalServerError)
 			return
@@ -104,7 +106,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) GetWorkflow(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	wf, err := db.GetWorkflowByID(h.DB, id, "")
+	wf, err := db.GetWorkflowByID(h.DB, id, TenantIDFromContext(r.Context()))
 	if err != nil {
 		jsonError(w, "internal error", http.StatusInternalServerError)
 		return

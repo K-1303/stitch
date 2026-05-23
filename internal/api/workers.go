@@ -42,8 +42,9 @@ func (h *Handler) PollTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		tenantID := TenantIDFromContext(r.Context())
 		now := time.Now().Unix()
-		task, err := db.ClaimPendingTask(h.DB, "", now)
+		task, err := db.ClaimPendingTask(h.DB, tenantID, now)
 		if err != nil {
 			slog.Error("poll: claim error", "error", err)
 			jsonError(w, "internal error", http.StatusInternalServerError)
@@ -51,7 +52,7 @@ func (h *Handler) PollTask(w http.ResponseWriter, r *http.Request) {
 		}
 		if task != nil {
 			// Promote workflow pending → running on first task claim.
-			wf, err := db.GetWorkflowByID(h.DB, task.WorkflowID, "")
+			wf, err := db.GetWorkflowByID(h.DB, task.WorkflowID, tenantID)
 			if err == nil && wf != nil && wf.Status == constants.StatusPending {
 				_ = db.UpdateWorkflowStatus(h.DB, wf.ID, constants.StatusRunning)
 			}
@@ -91,7 +92,7 @@ type completeRequest struct {
 func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
-	task, err := db.GetTaskByID(h.DB, id, "")
+	task, err := db.GetTaskByID(h.DB, id, TenantIDFromContext(r.Context()))
 	if err != nil {
 		jsonError(w, "internal error", http.StatusInternalServerError)
 		return
@@ -129,7 +130,7 @@ type failRequest struct {
 func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
-	task, err := db.GetTaskByID(h.DB, id, "")
+	task, err := db.GetTaskByID(h.DB, id, TenantIDFromContext(r.Context()))
 	if err != nil {
 		jsonError(w, "internal error", http.StatusInternalServerError)
 		return

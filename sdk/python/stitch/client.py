@@ -75,16 +75,24 @@ class Client:
     Args:
         base_url: URL of an existing Stitch server. If ``None``, an embedded
             server is started on a random port.
+        api_key: API key for authentication. Required when connecting to a
+            remote server with auth enabled. Ignored in local embedded mode.
     """
 
-    def __init__(self, base_url: str | None = None):
+    def __init__(self, base_url: str | None = None, api_key: str | None = None):
         self._server: EmbeddedServer | None = None
+        headers = {}
 
         if base_url is None:
+            # Local embedded mode — no auth needed.
             self._server = EmbeddedServer()
             base_url = self._server.url
+        elif api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
 
-        self._http = httpx.Client(base_url=base_url.rstrip("/"), timeout=30)
+        self._http = httpx.Client(
+            base_url=base_url.rstrip("/"), timeout=30, headers=headers,
+        )
 
     def close(self):
         self._http.close()

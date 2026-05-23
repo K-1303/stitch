@@ -10,6 +10,7 @@ You're building a multi-step process — charge a card, create a shipment, send 
 
 - **Durable execution** — every task's input/output is persisted to SQLite. Crash and restart? Picks up where it left off.
 - **Automatic retries** — failed tasks are retried with exponential backoff (5s → 30s → fail).
+- **API key authentication** — SHA-256 hashed API keys with `Authorization: Bearer` headers. Enable with `--admin-key` or `STITCH_ADMIN_KEY`.
 - **Multi-tenant ready** — `tenant_id` isolation on every table. Share one server across teams; each sees only their own workflows.
 - **Graceful shutdown** — SIGINT/SIGTERM drains in-flight tasks before exit, on both engine and workers.
 - **Structured logging** — JSON logs with workflow/task IDs for every lifecycle event.
@@ -63,6 +64,43 @@ client.close()
 
 No server to manage. No infrastructure to set up. Just `pip install` and go.
 
+## Authentication
+
+Stitch supports API key authentication for shared/production deployments. Auth is **opt-in** — local dev mode needs zero configuration.
+
+### Enable auth
+
+Start the server with an admin key:
+
+```bash
+stitch server start --admin-key sk_mysecretkey
+# or via environment variable:
+STITCH_ADMIN_KEY=sk_mysecretkey stitch server start
+```
+
+The admin key is automatically bootstrapped into the database on first startup.
+
+### Create API keys for tenants
+
+```bash
+curl -H "Authorization: Bearer sk_mysecretkey" \
+     http://localhost:8080/v1/admin/api-keys \
+     -X POST -d '{"tenant_id": "acme", "name": "production"}'
+# {"key": "sk_...", "id": "key_...", "tenant_id": "acme", "name": "production"}
+```
+
+The raw key is returned **once**. Only the SHA-256 hash is stored.
+
+### Connect with auth from the SDK
+
+```python
+# Remote server with auth
+client = stitch.Client("https://stitch.myco.com", api_key="sk_abc123")
+
+# Local embedded mode — no auth needed
+client = stitch.Client()
+```
+
 ## How It Works
 
 1. **You submit a workflow** — the SDK dry-runs your `@workflow` function to discover the task list, sends it to the engine
@@ -86,5 +124,5 @@ No server to manage. No infrastructure to set up. Just `pip install` and go.
 
 ## Docs
 
-- [Architecture](ARCHITECTURE.md) — data model, state machine, scheduler, SDK internals, design decisions
+- [Architecture](ARCHITECTURE.md) — data model, state machine, scheduler, auth middleware, SDK internals, design decisions
 - [Roadmap](ROADMAP.md) — multi-tenancy implementation plan and phase-level breakdown
