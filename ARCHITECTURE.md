@@ -6,7 +6,7 @@ Detailed internals for contributors. For a high-level overview, see [README.md](
 
 ## Data Model
 
-Four SQLite tables. Schema auto-migrated on startup.
+Four tables. Supported on both SQLite and PostgreSQL backends. Schema auto-migrated on startup using `embed.FS`.
 
 ```sql
 CREATE TABLE workflows (
@@ -130,11 +130,13 @@ Returns 200 `{"status": "ok"}`. **Unauthenticated** — always accessible for lo
 
 ---
 
-## Server Binary (`cmd/stitch/main.go`)
+### Server Binary (`cmd/stitch/main.go`)
 
 Single command: `stitch server start [--port PORT] [--db PATH] [--admin-key KEY]`
 
-Opens the SQLite database, registers API routes, starts the scheduler goroutine, and serves HTTP on the given port (default :8080) with graceful shutdown. Users never run this directly — the Python SDK auto-launches it.
+Opens the database via `store.Open()` (SQLite or PostgreSQL), registers API routes, starts the scheduler goroutine, and serves HTTP on the given port (default :8080) with graceful shutdown. Users never run this directly — the Python SDK auto-launches it.
+
+The `--db` flag accepts either a local path (for SQLite) or a PostgreSQL connection string (`postgres://...`). Defaults to `stitch.db`.
 
 ### Admin Key Bootstrap
 
@@ -225,16 +227,22 @@ cmd/stitch/main.go                 # Server: stitch server start (--port, --db, 
 internal/constants/
   status.go                        # Status type: StatusPending, StatusRunning, StatusCompleted, StatusFailed
 
-internal/db/
-  schema.go                        # Open() — SQLite in WAL mode, foreign keys on, auto-migrate, MaxOpenConns(1), indexes, api_keys table
-  workflows.go                     # Workflow struct (with TenantID), CreateWorkflow, CreateWorkflowTx, GetWorkflowByID, UpdateWorkflowStatus, GetWorkflowsByStatus
-  tasks.go                         # Task struct (with TenantID), CreateTask, CreateTaskTx, ClaimPendingTask, GetTaskByID, UpdateTask, GetTasksByWorkflowID
-  api_keys.go                      # APIKey struct, CreateAPIKey, LookupTenantByKeyHash
+internal/crypto/
+  hash.go                          # SHA256Hex shared utility
+
+internal/store/
+  store.go                         # Unified Store struct, Querier interface, rebind logic
+  open.go                          # DSN parsing (sqlite vs postgres), connection tuning
+  migrate.go                       # embed.FS SQL migration runner
+  workflows.go                     # Workflow model, Store methods
+  tasks.go                         # Task model, driver-specific ClaimPendingTask, Store methods
+  api_keys.go                      # APIKey model, Store methods
+  migrations/                      # Versioned .sql files for postgres and sqlite
 
 internal/api/
-  auth.go                          # AuthMiddleware, TenantIDFromContext, sha256Hex, local-mode bypass
+  auth.go                          # AuthMiddleware, TenantIDFromContext, local-mode bypass
   admin.go                         # CreateAPIKey handler (POST /v1/admin/api-keys)
-  workflows.go                     # Handler struct (DB + AdminKey), CreateWorkflow, GetWorkflow, newID()
+  workflows.go                     # Handler struct, CreateWorkflow, GetWorkflow, newID()
   workers.go                       # PollTask (shutdown-aware), CompleteTask, FailTask, backoff schedule
 
 internal/engine/
@@ -263,11 +271,11 @@ examples/
 |----------|--------|-----|
 | ORM | Raw SQL | Fewer abstractions, clearer state transitions |
 | HTTP framework | `net/http` (stdlib) | Zero dependencies |
-| SQLite driver | `modernc.org/sqlite` | Pure Go, no CGO, WAL support |
+| Database Drivers | `modernc.org/sqlite` & `lib/pq` | SQLite for zero-config local dev, PostgreSQL for production |
 | Worker model | Pull (long-poll) | No message broker needed, workers are stateless |
 | Task isolation | Process boundary | Engine never imports task code, SDK handles dispatch |
 | Workflow definition | Python functions | No YAML/DSL, workflows are just code |
-| State storage | All in SQLite | No in-memory state, restart-safe |
+| State storage | Database only | No in-memory state, restart-safe |
 | Logging | `log/slog` (JSON) | Structured, stdlib, zero dependencies |
 | Shutdown | `context.Context` + `os.Signal` | Drains in-flight work before exit |
 | SDK packaging | `pyproject.toml` + setuptools | Modern Python standard, pip installable |

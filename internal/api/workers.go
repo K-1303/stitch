@@ -6,11 +6,10 @@ import (
 	"time"
 
 	"github.com/stitch-eng/stitch/internal/constants"
-	"github.com/stitch-eng/stitch/internal/db"
 	slog "github.com/stitch-eng/stitch/internal/log"
 )
 
-var backoffDelays = []int64{5, 30} // attempt 1 → +5s, attempt 2 → +30s
+var backoffDelays = []int64{5, 30}
 
 type pollRequest struct {
 	TimeoutSec int64 `json:"timeout_sec"`
@@ -23,8 +22,6 @@ type pollResponse struct {
 	Attempt int    `json:"attempt"`
 }
 
-// PollTask claims the next pending task. Returns 200 on claim, 204 on timeout,
-// or 503 if the server is shutting down.
 func (h *Handler) PollTask(w http.ResponseWriter, r *http.Request) {
 	var req pollRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -44,17 +41,16 @@ func (h *Handler) PollTask(w http.ResponseWriter, r *http.Request) {
 
 		tenantID := TenantIDFromContext(r.Context())
 		now := time.Now().Unix()
-		task, err := db.ClaimPendingTask(h.DB, tenantID, now)
+		task, err := h.Store.ClaimPendingTask(r.Context(), tenantID, now)
 		if err != nil {
 			slog.Error("poll: claim error", "error", err)
 			jsonError(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 		if task != nil {
-			// Promote workflow pending → running on first task claim.
-			wf, err := db.GetWorkflowByID(h.DB, task.WorkflowID, tenantID)
+			wf, err := h.Store.GetWorkflowByID(r.Context(), task.WorkflowID, tenantID)
 			if err == nil && wf != nil && wf.Status == constants.StatusPending {
-				_ = db.UpdateWorkflowStatus(h.DB, wf.ID, constants.StatusRunning)
+				_ = h.Store.UpdateWorkflowStatus(r.Context(), wf.ID, constants.StatusRunning)
 			}
 
 			slog.Info("task claimed",
@@ -92,7 +88,7 @@ type completeRequest struct {
 func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
-	task, err := db.GetTaskByID(h.DB, id, TenantIDFromContext(r.Context()))
+	task, err := h.Store.GetTaskByID(r.Context(), id, TenantIDFromContext(r.Context()))
 	if err != nil {
 		jsonError(w, "internal error", http.StatusInternalServerError)
 		return
@@ -112,7 +108,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := db.UpdateTask(h.DB, id, constants.StatusCompleted, string(req.Output), "", task.ScheduledAt); err != nil {
+	if err := h.Store.UpdateTask(r.Context(), id, constants.StatusCompleted, string(req.Output), "", task.ScheduledAt); err != nil {
 		jsonError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -130,7 +126,7 @@ type failRequest struct {
 func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
-	task, err := db.GetTaskByID(h.DB, id, TenantIDFromContext(r.Context()))
+	task, err := h.Store.GetTaskByID(r.Context(), id, TenantIDFromContext(r.Context()))
 	if err != nil {
 		jsonError(w, "internal error", http.StatusInternalServerError)
 		return
@@ -154,7 +150,7 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 	if task.Attempt < task.MaxAttempts && attemptIdx < len(backoffDelays) {
 		delay := backoffDelays[attemptIdx]
 		scheduledAt := time.Now().Unix() + delay
-		if err := db.UpdateTask(h.DB, id, constants.StatusPending, "", req.Error, scheduledAt); err != nil {
+		if err := h.Store.UpdateTask(r.Context(), id, constants.StatusPending, "", req.Error, scheduledAt); err != nil {
 			jsonError(w, "internal error", http.StatusInternalServerError)
 			return
 		}
@@ -164,7 +160,7 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 			"error", req.Error,
 		)
 	} else {
-		if err := db.UpdateTask(h.DB, id, constants.StatusFailed, "", req.Error, task.ScheduledAt); err != nil {
+		if err := h.Store.UpdateTask(r.Context(), id, constants.StatusFailed, "", req.Error, task.ScheduledAt); err != nil {
 			jsonError(w, "internal error", http.StatusInternalServerError)
 			return
 		}
@@ -178,4 +174,3 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte("{}"))
 }
-

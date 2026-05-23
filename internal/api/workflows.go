@@ -2,19 +2,18 @@ package api
 
 import (
 	"crypto/rand"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 
 	"github.com/stitch-eng/stitch/internal/constants"
-	"github.com/stitch-eng/stitch/internal/db"
 	slog "github.com/stitch-eng/stitch/internal/log"
+	"github.com/stitch-eng/stitch/internal/store"
 )
 
 type Handler struct {
-	DB       *sql.DB
-	AdminKey string // When set, AuthMiddleware enforces API key auth.
+	Store    *store.Store
+	AdminKey string
 }
 
 // jsonError writes a JSON-formatted error response.
@@ -50,9 +49,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 		timeout = 300
 	}
 
-	// Wrap workflow + task creation in a transaction so a partial task
-	// insertion failure rolls back everything cleanly.
-	tx, err := h.DB.Begin()
+	tx, err := h.Store.Begin(r.Context())
 	if err != nil {
 		slog.Error("failed to begin transaction", "error", err)
 		jsonError(w, "internal error", http.StatusInternalServerError)
@@ -60,7 +57,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	wf := &db.Workflow{
+	wf := &store.Workflow{
 		ID:         newID("wf"),
 		Name:       req.Name,
 		Status:     constants.StatusPending,
@@ -68,14 +65,14 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 		TimeoutSec: timeout,
 	}
 	tenantID := TenantIDFromContext(r.Context())
-	if err := db.CreateWorkflowTx(tx, wf, tenantID); err != nil {
+	if err := h.Store.CreateWorkflowTx(r.Context(), tx, wf, tenantID); err != nil {
 		slog.Error("failed to create workflow", "error", err)
 		jsonError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
 	for _, t := range req.Tasks {
-		task := &db.Task{
+		task := &store.Task{
 			ID:          newID("task"),
 			WorkflowID:  wf.ID,
 			Name:        t.Name,
@@ -83,7 +80,7 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 			MaxAttempts: 3,
 			Input:       string(t.Input),
 		}
-		if err := db.CreateTaskTx(tx, task, tenantID); err != nil {
+		if err := h.Store.CreateTaskTx(r.Context(), tx, task, tenantID); err != nil {
 			slog.Error("failed to create task", "workflow_id", wf.ID, "error", err)
 			jsonError(w, "internal error", http.StatusInternalServerError)
 			return
@@ -103,10 +100,9 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(wf)
 }
 
-
 func (h *Handler) GetWorkflow(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	wf, err := db.GetWorkflowByID(h.DB, id, TenantIDFromContext(r.Context()))
+	wf, err := h.Store.GetWorkflowByID(r.Context(), id, TenantIDFromContext(r.Context()))
 	if err != nil {
 		jsonError(w, "internal error", http.StatusInternalServerError)
 		return
@@ -124,4 +120,3 @@ func newID(prefix string) string {
 	rand.Read(b)
 	return fmt.Sprintf("%s_%x", prefix, b)
 }
-

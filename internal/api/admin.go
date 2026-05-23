@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/stitch-eng/stitch/internal/db"
+	"github.com/stitch-eng/stitch/internal/crypto"
 	slog "github.com/stitch-eng/stitch/internal/log"
+	"github.com/stitch-eng/stitch/internal/store"
 )
 
 type createAPIKeyRequest struct {
@@ -22,9 +23,6 @@ type createAPIKeyResponse struct {
 	Name     string `json:"name"`
 }
 
-// CreateAPIKey handles POST /v1/admin/api-keys.
-// It generates a new API key, stores only its SHA-256 hash, and returns
-// the raw key exactly once.
 func (h *Handler) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	var req createAPIKeyRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -36,7 +34,6 @@ func (h *Handler) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Generate raw key: sk_ + 32 random hex bytes.
 	rawBytes := make([]byte, 32)
 	if _, err := rand.Read(rawBytes); err != nil {
 		slog.Error("failed to generate random bytes", "error", err)
@@ -45,14 +42,14 @@ func (h *Handler) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 	rawKey := fmt.Sprintf("sk_%x", rawBytes)
 
-	apiKey := &db.APIKey{
+	apiKey := &store.APIKey{
 		ID:       newID("key"),
-		KeyHash:  sha256Hex(rawKey),
+		KeyHash:  crypto.SHA256Hex(rawKey),
 		TenantID: req.TenantID,
 		Name:     req.Name,
 	}
 
-	if err := db.CreateAPIKey(h.DB, apiKey); err != nil {
+	if err := h.Store.CreateAPIKey(r.Context(), apiKey); err != nil {
 		slog.Error("failed to create api key", "error", err)
 		jsonError(w, "internal error", http.StatusInternalServerError)
 		return

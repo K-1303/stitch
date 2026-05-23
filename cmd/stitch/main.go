@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,9 +11,10 @@ import (
 	"time"
 
 	"github.com/stitch-eng/stitch/internal/api"
-	"github.com/stitch-eng/stitch/internal/db"
+	"github.com/stitch-eng/stitch/internal/crypto"
 	"github.com/stitch-eng/stitch/internal/engine"
 	slog "github.com/stitch-eng/stitch/internal/log"
+	"github.com/stitch-eng/stitch/internal/store"
 )
 
 const usage = `Usage: stitch server start [--port PORT] [--db PATH] [--admin-key KEY]
@@ -66,15 +66,8 @@ func main() {
 	runServer(port, dbPath, adminKey)
 }
 
-// sha256Hex returns the lowercase hex-encoded SHA-256 hash of s.
-func sha256Hex(s string) string {
-	h := sha256.Sum256([]byte(s))
-	return fmt.Sprintf("%x", h)
-}
-
-
 func runServer(port, dbPath, adminKey string) {
-	database, err := db.Open(dbPath)
+	database, err := store.Open(dbPath)
 	if err != nil {
 		slog.Error("failed to open db", "error", err)
 		os.Exit(1)
@@ -85,18 +78,16 @@ func runServer(port, dbPath, adminKey string) {
 
 	// Bootstrap admin key if configured.
 	if adminKey != "" {
-		hash := sha256Hex(adminKey)
-		// Check if this key hash already exists (idempotent).
-		_, err := db.LookupTenantByKeyHash(database, hash)
+		hash := crypto.SHA256Hex(adminKey)
+		_, err := database.LookupTenantByKeyHash(context.Background(), hash)
 		if err != nil {
-			// Key doesn't exist yet — create it.
-			bootstrapKey := &db.APIKey{
+			bootstrapKey := &store.APIKey{
 				ID:       "key_bootstrap",
 				KeyHash:  hash,
 				TenantID: "admin",
 				Name:     "bootstrap",
 			}
-			if err := db.CreateAPIKey(database, bootstrapKey); err != nil {
+			if err := database.CreateAPIKey(context.Background(), bootstrapKey); err != nil {
 				slog.Error("failed to bootstrap admin key", "error", err)
 				os.Exit(1)
 			}
@@ -106,7 +97,7 @@ func runServer(port, dbPath, adminKey string) {
 		}
 	}
 
-	h := &api.Handler{DB: database, AdminKey: adminKey}
+	h := &api.Handler{Store: database, AdminKey: adminKey}
 
 	mux := http.NewServeMux()
 

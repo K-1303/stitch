@@ -8,7 +8,7 @@
 
 You're building a multi-step process — charge a card, create a shipment, send an email. What happens when step 2 fails? What if your server crashes between steps? Stitch solves this:
 
-- **Durable execution** — every task's input/output is persisted to SQLite. Crash and restart? Picks up where it left off.
+- **Durable execution** — every task's input/output is persisted to SQLite or PostgreSQL. Crash and restart? Picks up where it left off.
 - **Automatic retries** — failed tasks are retried with exponential backoff (5s → 30s → fail).
 - **API key authentication** — SHA-256 hashed API keys with `Authorization: Bearer` headers. Enable with `--admin-key` or `STITCH_ADMIN_KEY`.
 - **Multi-tenant ready** — `tenant_id` isolation on every table. Share one server across teams; each sees only their own workflows.
@@ -68,6 +68,14 @@ No server to manage. No infrastructure to set up. Just `pip install` and go.
 
 Stitch supports API key authentication for shared/production deployments. Auth is **opt-in** — local dev mode needs zero configuration.
 
+### Database Backend
+
+By default, Stitch creates a local SQLite database (`stitch.db`). To scale to production, use PostgreSQL:
+
+```bash
+stitch server start --db postgres://user:pass@host/stitch
+```
+
 ### Enable auth
 
 Start the server with an admin key:
@@ -104,7 +112,7 @@ client = stitch.Client()
 ## How It Works
 
 1. **You submit a workflow** — the SDK dry-runs your `@workflow` function to discover the task list, sends it to the engine
-2. **Engine atomically persists everything** — workflow + tasks stored in a single SQLite transaction with status `pending`
+2. **Engine atomically persists everything** — workflow + tasks stored in a single transaction with status `pending`
 3. **Workers claim tasks** — poll the engine, atomically claim a `pending` task, execute your Python function, report success/failure
 4. **Engine handles failures** — retries with backoff, marks workflow `completed` or `failed`
 
@@ -117,7 +125,7 @@ client = stitch.Client()
 | Component | Choice |
 |-----------|--------|
 | Engine | Go, `net/http` (stdlib), zero external dependencies |
-| Database | SQLite via `modernc.org/sqlite` (pure Go, WAL mode) |
+| Database | SQLite (default) or PostgreSQL (`lib/pq`) |
 | SDK | Python, `httpx` — `pip install stitch-sdk` |
 | Workers | Pull-based (long-poll, no message broker) |
 | Logging | Structured JSON via `log/slog` (stdlib) |
