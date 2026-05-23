@@ -138,20 +138,31 @@ def _is_recording():
     return getattr(_recording, "_tasks", None) is not None
 
 
-def task(fn):
-    @functools.wraps(fn)
-    def wrapper(input_data=None, **kwargs):
-        inp = kwargs or (input_data if isinstance(input_data, dict) else {})
-        if isinstance(input_data, str):
-            inp = json.loads(input_data)
-        if _is_recording():
-            _recording._tasks.append({"name": fn.__name__, "input": inp})
-            return inp
-        return fn(**inp)
+def task(max_attempts=None):
+    def decorator(fn):
+        @functools.wraps(fn)
+        def wrapper(input_data=None, **kwargs):
+            inp = kwargs or (input_data if isinstance(input_data, dict) else {})
+            if isinstance(input_data, str):
+                inp = json.loads(input_data)
+            if _is_recording():
+                t = {"name": fn.__name__, "input": inp}
+                if wrapper._stitch_max_attempts is not None:
+                    t["max_attempts"] = wrapper._stitch_max_attempts
+                _recording._tasks.append(t)
+                return inp
+            return fn(**inp)
 
-    wrapper._stitch_task = True
-    wrapper._stitch_name = fn.__name__
-    return wrapper
+        wrapper._stitch_task = True
+        wrapper._stitch_name = fn.__name__
+        wrapper._stitch_max_attempts = max_attempts
+        return wrapper
+
+    if callable(max_attempts):
+        fn = max_attempts
+        max_attempts = None
+        return decorator(fn)
+    return decorator
 
 
 def workflow(fn):

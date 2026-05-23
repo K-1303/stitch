@@ -35,9 +35,29 @@ func main() {
 		os.Exit(1)
 	}
 
-	port := "8080"
-	dbPath := "stitch.db"
-	adminKey := ""
+	port := os.Getenv("STITCH_PORT")
+	if port == "" {
+		port = "8080"
+	}
+	dbPath := os.Getenv("STITCH_DB")
+	if dbPath == "" {
+		dbPath = "stitch.db"
+	}
+	adminKey := os.Getenv("STITCH_ADMIN_KEY")
+	logLevel := os.Getenv("STITCH_LOG_LEVEL")
+	if logLevel == "" {
+		logLevel = "info"
+	}
+	shutdownTimeoutStr := os.Getenv("STITCH_SHUTDOWN_TIMEOUT")
+	shutdownTimeout := 15 * time.Second
+	if shutdownTimeoutStr != "" {
+		if d, err := time.ParseDuration(shutdownTimeoutStr); err == nil {
+			shutdownTimeout = d
+		} else {
+			fmt.Printf("invalid STITCH_SHUTDOWN_TIMEOUT: %v, using default 15s\n", err)
+		}
+	}
+
 	for i := 3; i < len(os.Args); i++ {
 		switch os.Args[i] {
 		case "--port":
@@ -58,15 +78,12 @@ func main() {
 		}
 	}
 
-	// Env var fallback for admin key.
-	if adminKey == "" {
-		adminKey = os.Getenv("STITCH_ADMIN_KEY")
-	}
+	slog.SetLevel(logLevel)
 
-	runServer(port, dbPath, adminKey)
+	runServer(port, dbPath, adminKey, shutdownTimeout)
 }
 
-func runServer(port, dbPath, adminKey string) {
+func runServer(port, dbPath, adminKey string, shutdownTimeout time.Duration) {
 	database, err := store.Open(dbPath)
 	if err != nil {
 		slog.Error("failed to open db", "error", err)
@@ -101,8 +118,13 @@ func runServer(port, dbPath, adminKey string) {
 
 	mux := http.NewServeMux()
 
-	// Health endpoint — unauthenticated (load balancers need it).
 	mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, r *http.Request) {
+		if err := database.Ping(); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			json.NewEncoder(w).Encode(map[string]string{"error": "db unreachable"})
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
@@ -135,7 +157,7 @@ func runServer(port, dbPath, adminKey string) {
 
 		slog.Info("shutdown signal received", "signal", sig.String())
 
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer shutdownCancel()
 
 		if err := srv.Shutdown(shutdownCtx); err != nil {

@@ -28,8 +28,9 @@ type createWorkflowRequest struct {
 	Input      json.RawMessage `json:"input"`
 	TimeoutSec int64           `json:"timeout_sec"`
 	Tasks      []struct {
-		Name  string          `json:"name"`
-		Input json.RawMessage `json:"input"`
+		Name        string          `json:"name"`
+		Input       json.RawMessage `json:"input"`
+		MaxAttempts *int            `json:"max_attempts"`
 	} `json:"tasks"`
 }
 
@@ -72,12 +73,16 @@ func (h *Handler) CreateWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, t := range req.Tasks {
+		maxAttempts := 3
+		if t.MaxAttempts != nil {
+			maxAttempts = *t.MaxAttempts
+		}
 		task := &store.Task{
 			ID:          newID("task"),
 			WorkflowID:  wf.ID,
 			Name:        t.Name,
 			Status:      constants.StatusPending,
-			MaxAttempts: 3,
+			MaxAttempts: maxAttempts,
 			Input:       string(t.Input),
 		}
 		if err := h.Store.CreateTaskTx(r.Context(), tx, task, tenantID); err != nil {

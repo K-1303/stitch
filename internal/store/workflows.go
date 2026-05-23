@@ -74,6 +74,17 @@ func (s *Store) UpdateWorkflowStatus(ctx context.Context, id string, status cons
 	return nil
 }
 
+func (s *Store) UpdateWorkflowStatusAndOutput(ctx context.Context, id string, status constants.Status, output string) error {
+	_, err := s.db.ExecContext(ctx,
+		s.rebind(`UPDATE workflows SET status = ?, output = ?, updated_at = ? WHERE id = ?`),
+		status, output, time.Now().Unix(), id,
+	)
+	if err != nil {
+		return fmt.Errorf("update workflow status and output: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) GetWorkflowsByStatus(ctx context.Context, status constants.Status) ([]*Workflow, error) {
 	rows, err := s.db.QueryContext(ctx,
 		s.rebind(`SELECT `+workflowColumns+` FROM workflows WHERE status = ?`),

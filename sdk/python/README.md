@@ -13,7 +13,7 @@ pip install stitch-sdk
 ```python
 import stitch
 
-@stitch.task
+@stitch.task(max_attempts=5)
 def charge_payment(order_id, amount):
     return {"txn_id": "txn_123"}
 
@@ -35,6 +35,7 @@ result = client.run(process_order, input={
 }).wait()
 
 print(result.status)  # → "completed"
+print(result.output)  # → {'charge_payment': {'txn_id': 'txn_123'}, 'send_email': {'sent': True}}
 ```
 
 ## Worker
@@ -47,7 +48,7 @@ worker.start()  # blocks, polls for tasks, executes them
 ## Requirements
 
 - Python ≥ 3.9
-- A running Stitch engine (`go build -o stitch ./cmd/stitch && ./stitch server start`)
+- A running Stitch engine (or use the embedded zero-config mode)
 
 ## License
 

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/stitch-eng/stitch/internal/constants"
@@ -38,7 +39,15 @@ func tick(ctx context.Context, s *store.Store) error {
 			return err
 		}
 		if allCompleted(wfTasks) {
-			if err := s.UpdateWorkflowStatus(ctx, wf.ID, constants.StatusCompleted); err != nil {
+			outputs := make(map[string]any)
+			for _, t := range wfTasks {
+				if t.Output != "" {
+					outputs[t.Name] = json.RawMessage(t.Output)
+				}
+			}
+			outputBytes, _ := json.Marshal(outputs)
+
+			if err := s.UpdateWorkflowStatusAndOutput(ctx, wf.ID, constants.StatusCompleted, string(outputBytes)); err != nil {
 				return err
 			}
 			slog.Info("workflow completed", "workflow_id", wf.ID, "name", wf.Name)
