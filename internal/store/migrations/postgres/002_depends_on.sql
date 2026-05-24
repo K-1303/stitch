@@ -1,1 +1,0 @@
-ALTER TABLE tasks ADD COLUMN depends_on TEXT NOT NULL DEFAULT '';

@@ -121,34 +121,6 @@ func (s *Store) GetWorkflowByID(ctx context.Context, id, tenantID string) (*Work
 	return wf, nil
 }
 
-func (s *Store) ListWorkflows(ctx context.Context, tenantID string, status constants.Status, limit, offset int) ([]*Workflow, error) {
-	query := `SELECT ` + workflowColumns + ` FROM workflows WHERE tenant_id = ?`
-	args := []interface{}{tenantID}
-
-	if string(status) != "" {
-		query += ` AND status = ?`
-		args = append(args, status)
-	}
-
-	query += ` ORDER BY created_at DESC LIMIT ? OFFSET ?`
-	args = append(args, limit, offset)
-
-	rows, err := s.db.QueryContext(ctx, s.rebind(query), args...)
-	if err != nil {
-		return nil, fmt.Errorf("list workflows: %w", err)
-	}
-	defer rows.Close()
-
-	var workflows []*Workflow
-	for rows.Next() {
-		wf, err := scanWorkflow(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan workflow: %w", err)
-		}
-		workflows = append(workflows, wf)
-	}
-	return workflows, rows.Err()
-}
 
 func (s *Store) CancelWorkflow(ctx context.Context, id, tenantID string) error {
 	res, err := s.db.ExecContext(ctx,

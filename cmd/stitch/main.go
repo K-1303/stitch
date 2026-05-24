@@ -17,20 +17,36 @@ import (
 	"github.com/stitch-eng/stitch/internal/store"
 )
 
-const usage = `Usage: stitch server start [--port PORT] [--db PATH] [--admin-key KEY]
-
-Start the Stitch workflow engine (default: :8080, stitch.db)
-
-Options:
-  --port       Listen port (default: 8080)
-  --db         SQLite database path (default: stitch.db)
-  --admin-key  Bootstrap admin API key. Also configurable via STITCH_ADMIN_KEY env var.
-               When set, all /v1/ endpoints require a valid Authorization: Bearer <key> header.
-               When unset, auth is disabled (local dev mode).
-`
-
 func main() {
-	runCLI()
+	if len(os.Args) < 2 {
+		printUsage()
+		os.Exit(1)
+	}
+
+	cmd := os.Args[1]
+	switch cmd {
+	case "server":
+		if len(os.Args) < 3 || os.Args[2] != "start" {
+			fmt.Println("Usage: stitch server start [options]")
+			os.Exit(1)
+		}
+		runServerCmd()
+	default:
+		printUsage()
+		os.Exit(1)
+	}
+}
+
+func printUsage() {
+	fmt.Println(`Stitch CLI
+
+Usage:
+  stitch server start        Start the Stitch server
+
+Environment Variables:
+  STITCH_PORT                Listen port (default: 8080)
+  STITCH_DB                  SQLite database path (default: stitch.db)
+  STITCH_ADMIN_KEY           Bootstrap admin API key (auth enabled) or unset for local dev mode`)
 }
 
 func runServerCmd() {
@@ -133,7 +149,7 @@ func runServer(port, dbPath, adminKey string, shutdownTimeout time.Duration) {
 	// Authenticated routes — wrapped by AuthMiddleware.
 	authedMux := http.NewServeMux()
 	authedMux.HandleFunc("POST /v1/workflows", h.CreateWorkflow)
-	authedMux.HandleFunc("GET /v1/workflows", h.ListWorkflows)
+
 	authedMux.HandleFunc("GET /v1/workflows/{id}", h.GetWorkflow)
 	authedMux.HandleFunc("POST /v1/workflows/{id}/cancel", h.CancelWorkflow)
 	authedMux.HandleFunc("POST /v1/workers/poll", h.PollTask)

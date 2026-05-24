@@ -21,12 +21,13 @@ type Task struct {
 	Output      string           `json:"output"`
 	Error       string           `json:"error"`
 	DependsOn   string           `json:"depends_on"`
+	PendingDeps int              `json:"pending_deps"`
 	ScheduledAt int64            `json:"scheduled_at"`
 	CreatedAt   int64            `json:"created_at"`
 	UpdatedAt   int64            `json:"updated_at"`
 }
 
-const taskColumns = `id, workflow_id, tenant_id, name, status, attempt, max_attempts, input, output, error, depends_on, scheduled_at, created_at, updated_at`
+const taskColumns = `id, workflow_id, tenant_id, name, status, attempt, max_attempts, input, output, error, depends_on, pending_deps, scheduled_at, created_at, updated_at`
 
 func scanTask(scanner interface{ Scan(dest ...any) error }) (*Task, error) {
 	t := &Task{}
@@ -35,7 +36,7 @@ func scanTask(scanner interface{ Scan(dest ...any) error }) (*Task, error) {
 	if err := scanner.Scan(
 		&t.ID, &t.WorkflowID, &t.TenantID, &t.Name, &t.Status,
 		&t.Attempt, &t.MaxAttempts,
-		&input, &output, &taskErr, &dependsOn,
+		&input, &output, &taskErr, &dependsOn, &t.PendingDeps,
 		&scheduledAt, &t.CreatedAt, &t.UpdatedAt,
 	); err != nil {
 		return nil, err
@@ -66,10 +67,10 @@ func (s *Store) createTask(ctx context.Context, q Querier, task *Task, tenantID 
 	task.CreatedAt = now
 	task.UpdatedAt = now
 	_, err := q.ExecContext(ctx,
-		s.rebind(`INSERT INTO tasks (id, workflow_id, tenant_id, name, status, attempt, max_attempts, input, depends_on, scheduled_at, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		s.rebind(`INSERT INTO tasks (id, workflow_id, tenant_id, name, status, attempt, max_attempts, input, depends_on, pending_deps, scheduled_at, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		task.ID, task.WorkflowID, task.TenantID, task.Name, task.Status,
-		task.Attempt, task.MaxAttempts, task.Input, task.DependsOn,
+		task.Attempt, task.MaxAttempts, task.Input, task.DependsOn, task.PendingDeps,
 		task.ScheduledAt, task.CreatedAt, task.UpdatedAt,
 	)
 	if err != nil {
@@ -97,12 +98,7 @@ func (s *Store) claimPendingTaskSQLite(ctx context.Context, tenantID string, now
 	row := s.db.QueryRowContext(ctx,
 		`SELECT `+taskColumns+` FROM tasks t 
 		 WHERE t.status = 'pending' AND t.tenant_id = ? AND t.scheduled_at <= ?
-		 AND (t.depends_on = '' OR NOT EXISTS (
-			 SELECT 1 FROM tasks t2 
-			 WHERE t2.workflow_id = t.workflow_id 
-			 AND t2.status != 'completed' 
-			 AND ',' || t.depends_on || ',' LIKE '%,' || t2.name || ',%'
-		 ))
+		 AND t.pending_deps = 0
 		 ORDER BY t.scheduled_at ASC LIMIT 1`,
 		tenantID, now,
 	)
@@ -134,12 +130,7 @@ func (s *Store) claimPendingTaskPG(ctx context.Context, tenantID string, now int
 		 WHERE id = (
 		     SELECT t.id FROM tasks t
 		     WHERE t.status = 'pending' AND t.tenant_id = $2 AND t.scheduled_at <= $3
-			 AND (t.depends_on = '' OR NOT EXISTS (
-				 SELECT 1 FROM tasks t2 
-				 WHERE t2.workflow_id = t.workflow_id 
-				 AND t2.status != 'completed' 
-				 AND ',' || t.depends_on || ',' LIKE '%,' || t2.name || ',%'
-			 ))
+			 AND t.pending_deps = 0
 		     ORDER BY t.scheduled_at ASC
 		     LIMIT 1
 		     FOR UPDATE SKIP LOCKED
@@ -191,6 +182,17 @@ func (s *Store) UpdateTask(ctx context.Context, id string, status constants.Stat
 	)
 	if err != nil {
 		return fmt.Errorf("update task: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) DecrementPendingDeps(ctx context.Context, workflowID, completedTaskName string) error {
+	_, err := s.db.ExecContext(ctx,
+		s.rebind(`UPDATE tasks SET pending_deps = pending_deps - 1 WHERE workflow_id = ? AND pending_deps > 0 AND ',' || depends_on || ',' LIKE '%,' || ? || ',%'`),
+		workflowID, completedTaskName,
+	)
+	if err != nil {
+		return fmt.Errorf("decrement pending deps: %w", err)
 	}
 	return nil
 }

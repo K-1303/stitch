@@ -50,7 +50,7 @@ worker.stop()
 client.close()
 ```
 
-## Remote Servers & Async Support
+## Remote Servers
 
 If you have a remote production server, you can pass the URL and an API key:
 
@@ -58,20 +58,6 @@ If you have a remote production server, you can pass the URL and an API key:
 client = stitch.Client("https://stitch.mycompany.com", api_key="sk_secret")
 ```
 
-The SDK also provides an `AsyncClient` for modern `asyncio` applications like FastAPI:
-
-```python
-from stitch import AsyncClient
-
-async with AsyncClient("http://localhost:8080") as client:
-    run = await client.run(process_order, input={"amount": 100})
-    result = await run.wait()
-```
-
 ## Requirements
 
 - Python ≥ 3.9
-
-## License
-
-MIT

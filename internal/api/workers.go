@@ -113,6 +113,10 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := h.Store.DecrementPendingDeps(r.Context(), task.WorkflowID, task.Name); err != nil {
+		slog.Error("failed to decrement pending deps", "error", err, "task_id", task.ID)
+	}
+
 	slog.Info("task completed", "task_id", task.ID, "task_name", task.Name, "workflow_id", task.WorkflowID)
 
 	w.Header().Set("Content-Type", "application/json")

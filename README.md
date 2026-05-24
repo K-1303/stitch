@@ -5,7 +5,7 @@
 ## Install
 
 ```bash
-pip install stitch-sdk
+pip install stitch-eng-sdk
 ```
 
 ## Quickstart
@@ -35,6 +35,7 @@ client.close()
 
 - **Durable execution:** State persists to SQLite or PostgreSQL.
 - **Automatic retries:** Failed tasks retry with exponential backoff.
+- **O(1) Dependency tracking:** Lightning-fast polling using integer-based dependency counters.
 - **Zero-config local dev:** Embedded Go server runs automatically.
 - **Multi-tenant API auth:** SHA-256 hashed API keys and `tenant_id` isolation.
 

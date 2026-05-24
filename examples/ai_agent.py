@@ -13,7 +13,7 @@ Stitch automatically retries failed tasks with backoff (5s → 30s → fail),
 so the pipeline completes even when individual calls are flaky.
 
 Usage:
-  pip install stitch-sdk
+  pip install stitch-eng-sdk
   python examples/ai_agent.py
 """
 

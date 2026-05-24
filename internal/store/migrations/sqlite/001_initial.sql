@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   input        TEXT,
   output       TEXT,
   error        TEXT,
+  depends_on   TEXT NOT NULL DEFAULT '',
+  pending_deps INTEGER NOT NULL DEFAULT 0,
   scheduled_at INTEGER,
   created_at   INTEGER NOT NULL,
   updated_at   INTEGER NOT NULL
