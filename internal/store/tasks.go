@@ -196,3 +196,15 @@ func (s *Store) DecrementPendingDeps(ctx context.Context, workflowID, completedT
 	}
 	return nil
 }
+
+func (s *Store) GetTasksForRunningWorkflows(ctx context.Context) ([]*Task, error) {
+	rows, err := s.db.QueryContext(ctx,
+		s.rebind(`SELECT `+taskColumns+` FROM tasks WHERE workflow_id IN (SELECT id FROM workflows WHERE status = ?)`),
+		constants.StatusRunning,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get tasks for running workflows: %w", err)
+	}
+	defer rows.Close()
+	return scanTasks(rows)
+}

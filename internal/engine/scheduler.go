@@ -32,12 +32,23 @@ func tick(ctx context.Context, s *store.Store) error {
 	if err != nil {
 		return err
 	}
+	if len(running) == 0 {
+		return nil
+	}
+
+	allTasks, err := s.GetTasksForRunningWorkflows(ctx)
+	if err != nil {
+		return err
+	}
+
+	tasksByWf := make(map[string][]*store.Task)
+	for _, t := range allTasks {
+		tasksByWf[t.WorkflowID] = append(tasksByWf[t.WorkflowID], t)
+	}
+
 	now := time.Now().Unix()
 	for _, wf := range running {
-		wfTasks, err := s.GetTasksByWorkflowID(ctx, wf.ID)
-		if err != nil {
-			return err
-		}
+		wfTasks := tasksByWf[wf.ID]
 		if allCompleted(wfTasks) {
 			outputs := make(map[string]any)
 			for _, t := range wfTasks {
