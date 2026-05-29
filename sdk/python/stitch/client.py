@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+# ── Stitch Cloud endpoint (baked into the SDK) ──────────────────────
+STITCH_CLOUD_URL = "https://api.stitch-eng.com"
+
 import functools
 import json
 import logging
@@ -68,27 +71,34 @@ class WorkflowRun:
 class Client:
     """Stitch workflow client.
 
-    If no ``base_url`` is provided, an embedded Stitch server is started
-    automatically as a subprocess. The server is stopped when :meth:`close`
+    Modes
+    -----
+    **Cloud mode** — pass an ``api_key`` and the SDK connects to the
+    hosted Stitch service automatically.  Users never need to know
+    (or supply) the server URL.
+
+    **Local mode** — omit ``api_key`` and an embedded Stitch server is
+    started as a subprocess.  The server is stopped when :meth:`close`
     is called (or when the ``with`` block exits).
 
     Args:
-        base_url: URL of an existing Stitch server. If ``None``, an embedded
-            server is started on a random port.
-        api_key: API key for authentication. Required when connecting to a
-            remote server with auth enabled. Ignored in local embedded mode.
+        api_key: API key for Stitch Cloud.  When provided the SDK
+            connects to the hosted service.  When ``None``, a local
+            embedded server is started instead.
     """
 
-    def __init__(self, base_url: str | None = None, api_key: str | None = None):
+    def __init__(self, api_key: str | None = None):
         self._server: EmbeddedServer | None = None
         headers = {}
 
-        if base_url is None:
+        if api_key:
+            # Cloud mode — connect to hosted Stitch.
+            base_url = STITCH_CLOUD_URL
+            headers["Authorization"] = f"Bearer {api_key}"
+        else:
             # Local embedded mode — no auth needed.
             self._server = EmbeddedServer()
             base_url = self._server.url
-        elif api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
 
         self._http = httpx.Client(
             base_url=base_url.rstrip("/"), timeout=30, headers=headers,

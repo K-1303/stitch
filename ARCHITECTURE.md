@@ -16,6 +16,8 @@
     - `POST /v1/tasks/{id}/complete`: Records task success and output data.
     - `POST /v1/tasks/{id}/fail`: Records task failures and manages exponential backoff delays.
     - `POST /v1/admin/api-keys`: Generates new API keys securely.
+    - `GET /v1/admin/api-keys`: Lists API keys for a given tenant.
+    - `DELETE /v1/admin/api-keys/{id}`: Revokes an API key.
     - `AuthMiddleware`: Enforces `Authorization: Bearer <key>` using SHA-256 hashed database lookups.
   - **Scheduler Loop (`internal/engine`)**:
     - Background goroutine ticking every 1 second.
@@ -35,7 +37,7 @@
     - Do not execute tasks during workflow submission; instead, they record inputs and `TaskOutputRef` dependencies.
     - Generates the final DAG JSON payload submitted to the Engine API.
   - **Client (`Client`)**:
-    - Connects to an external URL (Production).
+    - Connects to Stitch Cloud automatically when an `api_key` is provided (Production).
     - Or auto-starts an `EmbeddedServer` subprocess locally on a free port (Local Dev Mode).
   - **Worker (`Worker`)**:
     - Implements the long-polling loop against the Engine API.

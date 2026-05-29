@@ -50,12 +50,12 @@ worker.stop()
 client.close()
 ```
 
-## Remote Servers
+## Cloud Mode
 
-If you have a remote production server, you can pass the URL and an API key:
+To connect to Stitch Cloud, just pass your API key — the server URL is handled automatically:
 
 ```python
-client = stitch.Client("https://stitch.mycompany.com", api_key="sk_secret")
+client = stitch.Client(api_key="sk_your_api_key")
 ```
 
 ## Requirements

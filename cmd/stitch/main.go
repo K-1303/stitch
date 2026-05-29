@@ -156,6 +156,8 @@ func runServer(port, dbPath, adminKey string, shutdownTimeout time.Duration) {
 	authedMux.HandleFunc("POST /v1/tasks/{id}/complete", h.CompleteTask)
 	authedMux.HandleFunc("POST /v1/tasks/{id}/fail", h.FailTask)
 	authedMux.HandleFunc("POST /v1/admin/api-keys", h.CreateAPIKey)
+	authedMux.HandleFunc("GET /v1/admin/api-keys", h.ListAPIKeys)
+	authedMux.HandleFunc("DELETE /v1/admin/api-keys/{id}", h.DeleteAPIKey)
 
 	mux.Handle("/v1/", h.AuthMiddleware(authedMux))
 

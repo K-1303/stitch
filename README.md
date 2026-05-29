@@ -46,13 +46,21 @@ Run the server explicitly for production:
 STITCH_ADMIN_KEY=sk_mysecret STITCH_DB=postgres://user:pass@host/stitch stitch server start
 ```
 
-Create API keys for tenants:
+Manage API keys for tenants (Admin only):
 ```bash
+# Create key
 curl -H "Authorization: Bearer sk_mysecret" http://localhost:8080/v1/admin/api-keys \
      -X POST -d '{"tenant_id": "acme", "name": "prod"}'
+
+# List keys
+curl -H "Authorization: Bearer sk_mysecret" "http://localhost:8080/v1/admin/api-keys?tenant_id=acme"
+
+# Revoke key
+curl -H "Authorization: Bearer sk_mysecret" http://localhost:8080/v1/admin/api-keys/key_123 \
+     -X DELETE -d '{"tenant_id": "acme"}'
 ```
 
-Connect the SDK remotely:
+Connect the SDK to Stitch Cloud (URL is handled automatically):
 ```python
-client = stitch.Client("https://stitch.myco.com", api_key="sk_abc123")
+client = stitch.Client(api_key="sk_abc123")
 ```

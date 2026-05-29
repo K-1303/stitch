@@ -37,3 +37,40 @@ func (s *Store) LookupTenantByKeyHash(ctx context.Context, keyHash string) (stri
 	}
 	return tenantID, nil
 }
+
+func (s *Store) ListAPIKeysByTenant(ctx context.Context, tenantID string) ([]APIKey, error) {
+	rows, err := s.db.QueryContext(ctx,
+		s.rebind(`SELECT id, tenant_id, name, created_at FROM api_keys WHERE tenant_id = ? ORDER BY created_at DESC`),
+		tenantID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list api keys: %w", err)
+	}
+	defer rows.Close()
+
+	var keys []APIKey
+	for rows.Next() {
+		var k APIKey
+		if err := rows.Scan(&k.ID, &k.TenantID, &k.Name, &k.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan api key: %w", err)
+		}
+		keys = append(keys, k)
+	}
+	return keys, rows.Err()
+}
+
+func (s *Store) DeleteAPIKeyByID(ctx context.Context, keyID, tenantID string) error {
+	res, err := s.db.ExecContext(ctx,
+		s.rebind(`DELETE FROM api_keys WHERE id = ? AND tenant_id = ?`),
+		keyID, tenantID,
+	)
+	if err != nil {
+		return fmt.Errorf("delete api key: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return fmt.Errorf("api key not found")
+	}
+	return nil
+}
+
