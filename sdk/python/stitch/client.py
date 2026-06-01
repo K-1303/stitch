@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # ── Stitch Cloud endpoint (baked into the SDK) ──────────────────────
-STITCH_CLOUD_URL = "https://api.stitch-eng.com"
+STITCH_CLOUD_URL = "https://stitch-qalm.onrender.com"
 
 import functools
 import json

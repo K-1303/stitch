@@ -52,12 +52,47 @@ client.close()
 
 ## Cloud Mode
 
-To connect to Stitch Cloud, just pass your API key — the server URL is handled automatically:
+To connect to the hosted Stitch backend, just pass your API key — the server URL is handled automatically:
 
 ```python
 client = stitch.Client(api_key="sk_your_api_key")
 ```
 
-## Requirements
+### Full Cloud Example
 
-- Python ≥ 3.9
+```python
+import threading
+import stitch
+
+@stitch.task(max_attempts=5)
+def charge_payment(order_id, amount):
+    return {"txn_id": "txn_123"}
+
+@stitch.task
+def send_email(email, txn_id):
+    return {"sent": True}
+
+@stitch.workflow
+def process_order(inp):
+    payment = charge_payment(order_id=inp["order_id"], amount=inp["amount"])
+    send_email(email=inp["email"], txn_id=payment["txn_id"])
+
+# Connect to Stitch Cloud
+client = stitch.Client(api_key="sk_your_api_key")
+
+# Start a background worker
+worker = stitch.Worker(client, tasks=[charge_payment, send_email])
+threading.Thread(target=worker.start, daemon=True).start()
+
+# Submit and wait
+result = client.run(process_order, input={
+    "order_id": "ORD-001",
+    "amount": 9897,
+    "email": "user@example.com",
+}).wait()
+
+print(result.status)  # → "completed"
+
+worker.stop()
+client.close()
+```
