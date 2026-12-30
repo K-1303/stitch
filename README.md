@@ -1,5 +1,6 @@
 # Stitch
 
+Testing
 **A minimal, durable workflow execution engine.** Define tasks as Python functions, chain them into workflows, and let Stitch handle retries, persistence, and crash recovery.
 
 ## Install
